@@ -5,7 +5,7 @@ name: Auto release
 # first; nothing is published if a test fails. Versions already published are skipped, so re-runs are harmless.
 #
 #   npm      @nanoflags/sdk, @nanoflags/openfeature-provider, @nanoflags/cli, @nanoflags/react-native, @nanoflags/mcp, nanoflags (after the CLI)
-#            -> release.yml (workflow_call, environment `npm`: secret NPM_TOKEN), npm provenance. Tagged <short>-v<version> afterwards.
+#            -> release.yml (workflow_call, environment `npm`), npm Trusted Publishing with provenance (no stored token). Tagged <short>-v<version> afterwards.
 #   Maven    io.nanoflags:nanoflags-{core,android,openfeature} (kotlin/gradle.properties nanoflags.version)
 #            -> signed bundle to the Central Portal (AUTOMATIC). Secrets of the environment `maven-central`:
 #            CENTRAL_TOKEN_USERNAME, CENTRAL_TOKEN_PASSWORD, GPG_SIGNING_KEY, GPG_SIGNING_PASSWORD (switch off with the

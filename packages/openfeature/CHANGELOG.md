@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.2 (2026-11-29)
+
+Peer range only, no code change: `@nanoflags/sdk` is now `^0.8.0 || ^0.9.0` (was `^0.8.0`, which excludes 0.9.0), so an
+application can use this provider with `@nanoflags/sdk` 0.9.0, the release that embeds the NanoFlags root public keys. Tested
+against the 0.9.0 sources and the published 0.8.0 (oldest in range) and 0.8.1.
+
 ## 0.2.1 (2026-11-29)
 
 Patch release (no code change): the first release published with npm Trusted Publishing. Works with `@nanoflags/sdk` 0.8.x (peer range `^0.8.0`).

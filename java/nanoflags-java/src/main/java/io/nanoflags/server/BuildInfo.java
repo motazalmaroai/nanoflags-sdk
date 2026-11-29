@@ -20,6 +20,6 @@ final class BuildInfo {
         } catch (Exception ignored) {
             // fall through
         }
-        return "0.3.1";
+        return "0.4.0";
     }
 }

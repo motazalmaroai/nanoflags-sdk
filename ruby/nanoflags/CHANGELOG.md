@@ -1,13 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (2026-11-29)
 
-- Key endorsement (SDK bug 4), **inactive until root keys are embedded**: a signing key learned from `GET /v1/keys` is trusted
-  only through an offline-root-signed endorsement for exactly that (kid, public key), valid now and not revoked by a root-signed
-  revocation (docs/design/key-endorsement.md). Added `verify: { endorsement_roots: [{ "id" => ..., "x" => ... }] }` and the
-  constants `NanoFlags::ROOT_PUBLIC_KEYS` / `ROOT_KEYS_EMBEDDED`. The embedded list is empty, so without `endorsement_roots`
-  behaviour is unchanged. Pinned and embedded production keys need no endorsement. A rejected key takes the existing
-  bad-signature path.
+- Key endorsement: this release embeds the NanoFlags root public keys, so signing keys fetched from `/v1/keys` are trusted only
+  with a valid endorsement. The signing key in use today is built in and is unaffected.
+  `NanoFlags::ROOT_PUBLIC_KEYS` lists the primary and backup roots and `NanoFlags::ROOT_KEYS_EMBEDDED` is `true`;
+  `verify: { endorsement_roots: [...] }` lets a self-hosted edge use its own roots. Pinned keys need no endorsement.
 
 ## 0.3.1 (2026-11-27)
 

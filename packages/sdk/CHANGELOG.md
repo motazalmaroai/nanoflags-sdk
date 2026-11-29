@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.3 (2026-11-29)
+
+- Key endorsement (fixes "SDK bug 4": a signing key introduced through `GET /v1/keys` was trusted without proof). Offline root
+  keys sign endorsements of bundle-signing keys and revocations; with roots embedded (or passed as `verify.endorsementRoots`)
+  a key learned from `/v1/keys` is trusted only through a valid, current endorsement and while it is not revoked. Pinned keys
+  and the embedded production keys are unchanged. **Inactive in this version of the code**: `ROOT_PUBLIC_KEYS` is empty until the
+  owner generates the roots and a release embeds them, and then behaviour is exactly as before. New exports:
+  `ROOT_PUBLIC_KEYS`, `ROOT_KEYS_EMBEDDED`, `RootKey`; new option `verify.endorsementRoots`. Specification and test vectors:
+  `docs/design/key-endorsement.md`, `test/vectors/key-endorsement-v1.json`.
+
 ## 0.8.2 (2026-11-27)
 
 Additive, no breaking changes: existing statuses, reasons, error codes and events keep their meaning.

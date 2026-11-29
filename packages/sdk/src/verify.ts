@@ -6,6 +6,8 @@
  * Only PUBLIC keys are handled here. Private and admin keys never enter the SDK.
  */
 
+import type { RootKey } from "./roots.js";
+
 export interface VerifyOptions {
   /**
    * Public Ed25519 keys as JWK (`{ kty: "OKP", crv: "Ed25519", x, kid? }`), or `"fetch"` to load them
@@ -20,6 +22,16 @@ export interface VerifyOptions {
    * keeps its bundle and fetches again shortly instead. Default true for `https://edge.nanoflags.io`, false otherwise.
    */
   require?: boolean;
+  /**
+   * Root public keys (Ed25519, `{ id, x }`) that must endorse any signing key the SDK learns from `GET /v1/keys`
+   * (docs/design/key-endorsement.md). Default: the roots embedded in the SDK (`ROOT_PUBLIC_KEYS`) for
+   * `https://edge.nanoflags.io`, none for any other edge. With at least one root, a fetched key is trusted only when an
+   * endorsement for exactly that (kid, public key) verifies against a root and is currently valid, and the kid is not
+   * revoked; keys in `publicKeys` and the embedded production keys need no endorsement. An empty list (the default while
+   * the SDK embeds no roots) keeps the earlier behaviour: fetched keys are trusted. Use it for a self-hosted edge whose
+   * keys you endorse with your own roots; never derive it from anything the edge sends.
+   */
+  endorsementRoots?: readonly RootKey[];
 }
 
 export interface SignatureInfo {

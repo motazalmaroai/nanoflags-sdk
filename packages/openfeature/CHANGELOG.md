@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1 (2026-11-29)
+
+Patch release (no code change): the first release published with npm Trusted Publishing. Works with `@nanoflags/sdk` 0.8.x (peer range `^0.8.0`).
+
 ## 0.2.0 (2026-11-25)
 
 Works with the current SDK: the peer range on `@nanoflags/sdk` is now `^0.8.0` (0.8.0 and 0.8.1 tested). 0.1.0

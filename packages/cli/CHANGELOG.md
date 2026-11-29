@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.2 (2026-11-29)
+
+Patch release (no behaviour change): the first release published with npm Trusted Publishing. The `nanoflags` launcher stays on 0.6.1 and keeps its exact dependency on `@nanoflags/cli` 0.6.1.
+
 ## 0.6.1 (2026-11-26)
 
 Patch.

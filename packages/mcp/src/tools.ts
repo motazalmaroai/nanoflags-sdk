@@ -63,8 +63,8 @@ function strictOrThrow(what: string, issues: ConfigIssue[]): void {
 }
 
 const KEY = { type: "string", pattern: "^[a-z0-9][a-z0-9_-]{0,62}$" };
-const project = { type: "string", description: "Project key. Default: the project the connection or token is limited to (or NANOFLAGS_PROJECT for the local server)." };
-const environment = { type: "string", description: "Environment key, e.g. development, staging, production." };
+const project = { ...KEY, description: "Project key. Default: the project the connection or token is limited to (or NANOFLAGS_PROJECT for the local server)." };
+const environment = { ...KEY, description: "Environment key, e.g. development, staging, production." };
 const obj = (properties: Record<string, JsonSchema>, required: string[] = []): JsonSchema => ({ type: "object", properties, required, additionalProperties: false });
 
 const GOVERNANCE =
@@ -105,11 +105,17 @@ export function validate(schema: JsonSchema, value: unknown, path = "arguments")
   return null;
 }
 
+const KEY_RE = new RegExp(KEY.pattern);
+const checkedProject = (p: string): string => {
+  if (!KEY_RE.test(p)) throw new ToolInputError("The project key has an invalid format: lowercase letters, digits, hyphens and underscores (max 63).");
+  return p;
+};
+
 async function projectOf(args: Record<string, unknown>, ctx: ToolContext): Promise<string> {
-  if (typeof args.project === "string" && args.project) return args.project;
-  if (ctx.defaultProject) return ctx.defaultProject;
+  if (typeof args.project === "string" && args.project) return checkedProject(args.project);
+  if (ctx.defaultProject) return checkedProject(ctx.defaultProject);
   const p = ctx.tokenProject ? await ctx.tokenProject() : null;
-  if (p) return p;
+  if (p) return checkedProject(p);
   throw new ToolInputError(ctx.projectHint ?? "Name the project: pass `project` (a project key) or set NANOFLAGS_PROJECT in the MCP server configuration.");
 }
 
@@ -385,7 +391,7 @@ export const TOOLS: Tool[] = [
     inputSchema: obj({
       project,
       flag: { ...KEY, description: "Flag key." },
-      environment: { type: "string", description: "Environment for usage insights (default: the project's default environment)." },
+      environment: { ...KEY, description: "Environment for usage insights (default: the project's default environment)." },
       window: { type: "string", enum: ["1h", "24h", "7d", "30d"], description: "Usage window (default 24h)." },
       limit: limitArg(50, 10, "services, served values, deciding rules and publishes (each)"),
     }, ["flag"]),

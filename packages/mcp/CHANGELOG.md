@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.1 (2026-11-29)
 
 - Five new read-only tools (14 tools; the nine existing ones keep their names and semantics): `preview_change`,
   `find_stale_flags`, `get_removal_readiness`, `get_effective_policy`, `get_flag_usage`, each with an `outputSchema`.

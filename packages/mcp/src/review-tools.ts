@@ -15,8 +15,8 @@ import type { JsonSchema, Tool, ToolContext } from "./tools.js";
 
 const RO = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
 const KEY = { type: "string", pattern: "^[a-z0-9][a-z0-9_-]{0,62}$" };
-const project = { type: "string", description: "Project key. Default: the project the connection or token is limited to (or NANOFLAGS_PROJECT for the local server)." };
-const environment = { type: "string", description: "Environment key, e.g. development, staging, production." };
+const project = { ...KEY, description: "Project key. Default: the project the connection or token is limited to (or NANOFLAGS_PROJECT for the local server)." };
+const environment = { ...KEY, description: "Environment key, e.g. development, staging, production." };
 const obj = (properties: Record<string, JsonSchema>, required: string[] = []): JsonSchema => ({ type: "object", properties, required, additionalProperties: false });
 const out = (properties: Record<string, JsonSchema>, required: string[]): JsonSchema => ({ type: "object", properties: { ...properties, truncated: { type: "boolean", description: "Set when the answer was shortened to the output limit." } }, required });
 const P = (p: string) => `/projects/${seg(p)}`;
@@ -239,7 +239,7 @@ export function reviewTools({ projectOf, inputError, boundInsights }: ReviewHelp
       description: "Sampled usage of one flag in one environment: sampled evaluation events over a window, served values, deciding rules, the services and SDK versions that evaluate it, and when it was first and last seen. Counts are sampled events, not evaluations.",
       inputSchema: obj({
         project, flag: { ...KEY, description: "Flag key." },
-        environment: { type: "string", description: "Environment key (default: the project's default environment)." },
+        environment: { ...KEY, description: "Environment key (default: the project's default environment)." },
         window: { type: "string", enum: ["1h", "24h", "7d", "30d"], description: "Window (default 24h)." },
         limit: limitArg(50, 10, "services, served values, rules and publishes (each)"),
       }, ["flag"]),

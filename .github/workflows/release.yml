@@ -15,7 +15,10 @@ name: Release
 # provider release that widens it.
 # Publish the CLI before the `nanoflags` launcher: it depends on that exact CLI version.
 # @nanoflags/engine is private: it is bundled into the SDK and the CLI and never published.
-# Requires the secret NPM_TOKEN of the environment `npm` (deployment branches: main and the tags *-v*).
+# Publishes with npm Trusted Publishing (OIDC), no stored token: every package has a Trusted Publisher entry for this repository,
+# workflow `auto-release.yml` (npm validates the CALLING workflow of a workflow_call) and environment `npm` (deployment branches:
+# main and the tags *-v*). A run of release.yml started directly (a tag push or "Run workflow") is a different workflow and
+# cannot publish: release through auto-release.yml (merge to main).
 
 on:
   push:
@@ -189,7 +192,6 @@ jobs:
       - name: Publish
         if: steps.npm.outputs.published == 'false'
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           TARBALL: ${{ steps.pack.outputs.tarball }}
           DIST_TAG: ${{ steps.pkg.outputs.dist_tag }}
         run: npm publish "$TARBALL" --provenance --access public --tag "$DIST_TAG"

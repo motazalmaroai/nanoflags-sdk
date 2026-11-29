@@ -167,6 +167,8 @@ class ClientTest {
         assertNotNull(v)
         assertTrue(v!!.require)
         assertNull(Verifier.create(null, official = false, client = clients[0]))
+        // With the embedded roots the endorsement check is on for the official edge (see EndorsementTest for the behaviour).
+        assertTrue(ROOT_KEYS_EMBEDDED)
     }
 
     @Test

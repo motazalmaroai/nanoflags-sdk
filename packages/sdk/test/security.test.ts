@@ -39,6 +39,9 @@ class FakeSocket {
 }
 const WS = FakeSocket as unknown as WebSocketConstructor;
 
+// These tests are about signature handling with keys listed by /v1/keys, without endorsement (the SDK has root keys embedded
+// since the endorsement release, which makes an unendorsed fetched key untrusted by default; that is covered in endorsement.test.ts).
+const LEGACY_FETCH = { endorsementRoots: [] } as const;
 const clients: NanoFlagsClient[] = [];
 function client(opts: Partial<Parameters<typeof createClient>[0]> & { fetch: typeof fetch }) {
   const c = createClient({ sdkKey: SERVER_KEY, baseUrl: OFFICIAL_EDGE_URL, streaming: false, pollIntervalMs: 0, events: false, store: false, ...opts });
@@ -93,7 +96,7 @@ describe("default verification against the official edge", () => {
 
   it("an unknown key id loads /v1/keys once, and the bundle verifies against the fetched key", async () => {
     const edge = mockRoutes({ "/v1/bundle": await signedResponse(rotated, makeBundle(3)), "/v1/keys": keysResponse(rotated) });
-    const c = client({ fetch: edge.fetch });
+    const c = client({ fetch: edge.fetch, verify: LEGACY_FETCH });
     await c.ready();
     expect(c.status).toBe("ready");
     expect(c.revision).toBe(3);
@@ -118,7 +121,7 @@ describe("default verification against the official edge", () => {
 
   it("an unsigned fallback bundle is not applied: previous bundle kept, error emitted, fetched again later", async () => {
     const edge = mockRoutes({ "/v1/bundle": await signedResponse(rotated, makeBundle(3)), "/v1/keys": keysResponse(rotated) });
-    const c = client({ fetch: edge.fetch });
+    const c = client({ fetch: edge.fetch, verify: LEGACY_FETCH });
     const errors = record<NanoFlagsError>(c, "error");
     await c.ready();
     expect(c.revision).toBe(3);
@@ -161,7 +164,7 @@ describe("default verification against the official edge", () => {
 
   it("pushed bundles: unsigned or wrongly signed pushes are rejected, a correctly signed one is applied", async () => {
     const edge = mockRoutes({ "/v1/bundle": await signedResponse(rotated, makeBundle(3)), "/v1/keys": keysResponse(rotated) });
-    const c = client({ fetch: edge.fetch, streaming: true, webSocket: WS });
+    const c = client({ fetch: edge.fetch, streaming: true, webSocket: WS, verify: LEGACY_FETCH });
     const errors = record<NanoFlagsError>(c, "error");
     const updates = record<{ revision: number; transport: string }>(c, "update");
     await c.ready();

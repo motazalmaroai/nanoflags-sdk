@@ -1,6 +1,6 @@
 {
   "name": "@nanoflags/react-native",
-  "version": "0.4.3",
+  "version": "0.5.0",
   "description": "NanoFlags React Native SDK: local, synchronous flag evaluation with signed, live-updated configuration, offline-first persistence, app-lifecycle awareness, React hooks and an OpenFeature provider.",
   "keywords": [
     "feature-flags",
@@ -80,7 +80,7 @@
     "typecheck": "tsc --noEmit",
     "typecheck:example": "tsc --noEmit -p example",
     "live": "pnpm build && node --use-env-proxy --import ./scripts/rn-env.mjs scripts/live-check.mjs",
-    "prepublishOnly": "pnpm run build && pnpm run typecheck && pnpm run test"
+    "prepublishOnly": "node ../sdk/scripts/assert-roots.mjs && pnpm run build && pnpm run typecheck && pnpm run test"
   },
   "peerDependencies": {
     "@openfeature/core": "^1.12.0",

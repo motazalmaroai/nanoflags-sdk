@@ -76,6 +76,9 @@ class FakeEdge {
   final List<HttpResponse> streams = [];
   int liveConnects = 0;
   int keysRequests = 0;
+
+  /// What /v1/keys serves instead of the plain list of [key] and [extraKeys] (endorsements, revocation; see key_endorsement_test.dart).
+  Map<String, Object?>? keysBody;
   int bundleRequests = 0;
 
   /// What /v1/bundle serves: `signed`, `unsigned`, or `tampered` (valid headers, altered text).
@@ -217,7 +220,7 @@ class FakeEdge {
       case '/v1/keys':
         keysRequests++;
         res.headers.contentType = ContentType.json;
-        res.write(jsonEncode({'keys': [key.jwk, for (final k in extraKeys) k.jwk]}));
+        res.write(jsonEncode(keysBody ?? {'keys': [key.jwk, for (final k in extraKeys) k.jwk]}));
         await res.close();
       case '/v1/bundle':
         bundleRequests++;

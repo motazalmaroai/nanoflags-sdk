@@ -21,7 +21,7 @@ import (
 )
 
 // SDKVersion is the version of this SDK, reported to the edge as "go/<version>".
-const SDKVersion = "0.4.2"
+const SDKVersion = "0.5.0"
 
 // SupportedEngineVersion is the newest bundle format (`bundle.engine`) this SDK evaluates.
 // Newer bundles are refused; the configuration in use stays.
@@ -736,6 +736,19 @@ type persisted struct {
 	SavedAt  string          `json:"savedAt"`
 	Bundle   json.RawMessage `json:"bundle"`
 	Sig      *signatureInfo  `json:"sig,omitempty"`
+	// Revocation is the newest verified key-revocation statement, verbatim (endorsement checking
+	// on); it is verified again against the roots when restored.
+	Revocation json.RawMessage `json:"revocation,omitempty"`
+}
+
+// persistCurrent writes the configuration in use again (a newly learned revocation statement is
+// stored next to it).
+func (c *Client) persistCurrent() {
+	c.adoptMu.Lock()
+	defer c.adoptMu.Unlock()
+	if s := c.snap.Load(); s != nil {
+		c.persist(s)
+	}
 }
 
 func (c *Client) persist(s *snapshot) {
@@ -747,7 +760,7 @@ func (c *Client) persist(s *snapshot) {
 		text, _ := s.bundle.Value().JSON()
 		raw = []byte(text)
 	}
-	data, err := json.Marshal(persisted{V: 1, ID: c.id, ETag: s.etag, Checksum: s.checksum, SavedAt: time.Now().UTC().Format(time.RFC3339Nano), Bundle: raw, Sig: s.sig})
+	data, err := json.Marshal(persisted{V: 1, ID: c.id, ETag: s.etag, Checksum: s.checksum, SavedAt: time.Now().UTC().Format(time.RFC3339Nano), Bundle: raw, Sig: s.sig, Revocation: c.revocationForStore()})
 	if err == nil {
 		ctx, cancel := context.WithTimeout(c.ctx, 5*time.Second)
 		err = c.cfg.store.Save(ctx, data)
@@ -756,6 +769,13 @@ func (c *Client) persist(s *snapshot) {
 	if err != nil {
 		c.emitError(&Error{Code: ErrStore, Message: "could not persist the bundle", Err: err})
 	}
+}
+
+func (c *Client) revocationForStore() json.RawMessage {
+	if v := c.verifier; v != nil && v.endorsing {
+		return v.revocationDocument()
+	}
+	return nil
 }
 
 func (c *Client) restore() {
@@ -775,6 +795,11 @@ func (c *Client) restore() {
 	var p persisted
 	if json.Unmarshal(data, &p) != nil || p.V != 1 || p.ID != c.id {
 		return
+	}
+	// The revocation sequence floor comes back before anything is verified with it (verified again
+	// against the roots: a tampered store cannot lower it, only delete it, like the rollback floor).
+	if v := c.verifier; v != nil && v.endorsing {
+		v.noteRevocation(p.Revocation, false)
 	}
 	// json.RawMessage keeps the exact bytes that were signed.
 	bundle, err := engine.ParseBundle(p.Bundle)

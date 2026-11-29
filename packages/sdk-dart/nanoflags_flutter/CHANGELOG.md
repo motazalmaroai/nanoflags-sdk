@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3 (2026-11-29)
+
+- Allows `nanoflags` 0.4.x: the dependency is now `">=0.1.0 <0.5.0"` (was `<0.4.0`, which excluded 0.4.0), so an app that uses
+  this package can take the `nanoflags` release that embeds the NanoFlags root public keys (key endorsement). No code changes.
 ## 0.1.2
 
 - Allows `nanoflags` 0.3.x: the dependency is now `">=0.1.0 <0.4.0"` (was `<0.3.0`, which excluded 0.3.0), for

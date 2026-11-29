@@ -36,6 +36,8 @@ from .shadow import (
     utf16_truncate,
 )
 from .store import FileStore, Store
+from .endorse import RevocationState, apply_revocation, endorsed_keys, import_roots, in_window, revocation_doc, verify_revocation
+from .roots import ROOT_PUBLIC_KEYS
 from .verify import ImportedKey, SignatureInfo, import_public_keys, is_public_ed25519_jwk, raw_member, verify_bundle_text, verify_shadow_text
 
 try:
@@ -58,7 +60,7 @@ __all__ = [
     "VerifyOptions",
 ]
 
-SDK_VERSION = "0.3.2"
+SDK_VERSION = "0.4.0"
 SUPPORTED_ENGINE_VERSION = ENGINE_VERSION
 #: WebSocket close code of the edge for a deleted environment: the client stops reconnecting.
 CLOSE_ENVIRONMENT_DELETED = 4004
@@ -78,6 +80,8 @@ _MAX_BATCH = 50
 _MAX_EVENT_VALUE_CHARS = 1024
 _REQUEST_TIMEOUT = 10.0
 _KEYS_REFETCH = 60.0
+#: With endorsement checking on, ``/v1/keys`` is reloaded in the background this often while keys are in use (to learn revocations).
+_KEYS_REVALIDATE = 3600.0
 _LIVE_CONNECT_TIMEOUT = 10.0
 _LIVE_PING = 30.0
 _LIVE_PONG_TIMEOUT = 10.0
@@ -132,6 +136,14 @@ class VerifyOptions:
 
     public_keys: Union[Sequence[Mapping[str, Any]], str, None] = None
     require: Optional[bool] = None
+    #: Root public keys (Ed25519, ``{"id": ..., "x": ...}``) that must endorse any signing key the client learns from
+    #: ``GET /v1/keys`` (docs/design/key-endorsement.md). Default: the roots embedded in the SDK (``ROOT_PUBLIC_KEYS``) for the
+    #: official edge, none for any other edge. With at least one root a fetched key is trusted only when an endorsement for
+    #: exactly that (kid, public key) verifies against a root, is currently valid and the kid is not revoked; keys in
+    #: ``public_keys`` and the embedded production keys need no endorsement. An empty list (the default while the SDK embeds
+    #: no roots) keeps the earlier behaviour: fetched keys are trusted. Use it for a self-hosted edge whose keys you endorse
+    #: with your own roots; never derive it from anything the edge sends.
+    endorsement_roots: Optional[Sequence[Mapping[str, str]]] = None
 
 
 @dataclass(frozen=True)
@@ -391,6 +403,17 @@ class NanoFlags:
         self._fetched_keys: List[ImportedKey] = []
         self._keys_fetched_at = 0.0
         self._keys_lock = threading.Lock()
+        # Endorsement checking (SDK bug 4, docs/design/key-endorsement.md): with at least one root, a key learned from
+        # ``/v1/keys`` is trusted only through a root-signed endorsement. Roots: ``verify.endorsement_roots``, else the roots
+        # embedded in this SDK for the official edge, else none (= the earlier behaviour; also the case while the SDK embeds none).
+        er = verify.endorsement_roots if isinstance(verify, VerifyOptions) else None
+        self._endorsement_roots: Sequence[Mapping[str, str]] = list(er) if isinstance(er, (list, tuple)) else (list(ROOT_PUBLIC_KEYS) if self._official else [])
+        self._endorsing = len(self._endorsement_roots) > 0
+        self._root_keys: Optional[List[ImportedKey]] = None
+        #: Highest verified revocation statement (kept in memory; persisted with the bundle when a store exists).
+        self._revocation: Optional[RevocationState] = None
+        self._revocation_lock = threading.Lock()
+        self._keys_revalidate_at = float("-inf")
 
         # ---- state (the bundle is replaced as a whole: every evaluation sees one consistent revision)
         self._lock = threading.RLock()
@@ -724,6 +747,8 @@ class NanoFlags:
                 payload["sig"] = self._sig.to_dict()
                 if self._raw is not None:
                     payload["raw"] = self._raw
+            if self._revocation is not None:
+                payload["revocation"] = self._revocation.doc
         try:
             self._store.set(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
         except Exception:  # noqa: BLE001
@@ -743,6 +768,10 @@ class NanoFlags:
             if not raw or self._closed:
                 return
             p = _loads(raw)
+            # The revocation sequence floor comes back before anything is verified with it (re-verified against the roots:
+            # a tampered store cannot lower it, only delete it, like the rollback floor).
+            if self._endorsing and isinstance(p, dict) and p.get("v") == 1 and p.get("id") == self._id and p.get("revocation") is not None:
+                self._note_revocation(p["revocation"], False)
             if not isinstance(p, dict) or p.get("v") != 1 or p.get("id") != self._id or not _is_config(p.get("bundle")):
                 return
             restored = p["bundle"]
@@ -811,11 +840,61 @@ class NanoFlags:
         if not res.ok:
             raise NanoFlagsError(f"Signing keys request failed with HTTP {res.status}.", "signature", res.status)
         body = _loads(res.text())
+        if self._endorsing:
+            # Nothing in ``keys`` is trusted on its own: only (kid, public key) pairs a root has endorsed, and only until revoked.
+            self._note_revocation(body.get("revocation") if isinstance(body, dict) else None, True)
+            docs = body.get("endorsements") if isinstance(body, dict) else None
+            trusted = endorsed_keys(docs if isinstance(docs, list) else [], self._load_roots())
+            if not trusted:
+                raise NanoFlagsError("The edge returned no endorsed signing keys.", "signature")
+            return list(trusted)
         listed = body.get("keys") if isinstance(body, dict) else None
         keys = import_public_keys(listed if isinstance(listed, list) else [])
         if not keys:
             raise NanoFlagsError("The edge returned no usable signing keys.", "signature")
         return keys
+
+    def _load_roots(self) -> List[ImportedKey]:
+        if self._root_keys is None:
+            self._root_keys = import_roots(self._endorsement_roots)
+        return self._root_keys
+
+    def _note_revocation(self, doc: Any, save: bool) -> None:
+        """Takes a revocation statement into account when a root signed it and it is not older than the one already held."""
+        if doc is None:
+            return
+        try:
+            r = verify_revocation(doc, self._load_roots())
+            with self._revocation_lock:
+                held = self._revocation
+                if r is None or (held is not None and r.sequence < held.sequence):  # unsigned, malformed, or a replay of an older list
+                    return
+                self._revocation = apply_revocation(held, r, revocation_doc(r))
+                changed = self._revocation is not held
+            if save and changed:
+                self._persist()
+        except Exception:  # noqa: BLE001 - an unusable statement is ignored
+            return
+
+    def _usable(self, k: ImportedKey) -> bool:
+        """A fetched key is usable when it is not endorsement-checked (checking off), or an endorsement window holds ``now`` and its kid is not revoked."""
+        windows = getattr(k, "windows", None)
+        if not self._endorsing or not windows:
+            return not self._endorsing
+        held = self._revocation
+        if k.kid is not None and held is not None and k.kid in held.kids:
+            return False
+        now = time.time()
+        return any(in_window(w, now) for w in windows)
+
+    def _revalidate_keys(self) -> None:
+        try:
+            keys = self._fetch_keys()
+            with self._keys_lock:
+                self._fetched_keys = keys
+                self._keys_fetched_at = time.monotonic()
+        except Exception:  # noqa: BLE001 - retried after a minute
+            return
 
     def _load_keys(self, kid: Optional[str]) -> List[ImportedKey]:
         """Pinned/embedded keys plus those from ``/v1/keys``; an unknown ``kid`` reloads ``/v1/keys`` (≤ once a minute)."""
@@ -830,7 +909,11 @@ class NanoFlags:
                 base = self._pinned_keys
             if not v["refetch"]:
                 return list(base)
-            known = base + self._fetched_keys
+            if self._endorsing and self._fetched_keys and time.monotonic() - self._keys_fetched_at > _KEYS_REVALIDATE and time.monotonic() - self._keys_revalidate_at > _KEYS_REFETCH:
+                # Learn newer revocations without making this verification wait for the network; a failure is retried after a minute.
+                self._keys_revalidate_at = time.monotonic()
+                self._spawn(self._revalidate_keys, "nanoflags-keys")
+            known = base + [k for k in self._fetched_keys if self._usable(k)]
             if known and (kid is None or any(k.kid == kid for k in known)):
                 return known
             if self._keys_fetched_at and time.monotonic() - self._keys_fetched_at < _KEYS_REFETCH:
@@ -842,7 +925,7 @@ class NanoFlags:
                 if not base:
                     raise
                 self._keys_fetched_at = time.monotonic()
-            return base + self._fetched_keys
+            return base + [k for k in self._fetched_keys if self._usable(k)]
 
     def _check_signature(self, res: _http.HttpResponse, text: str, body: Dict[str, Any]) -> Dict[str, Any]:
         """Returns ``{"bundle", "sig", "raw"}`` to adopt, or raises NanoFlagsError(code="signature")."""

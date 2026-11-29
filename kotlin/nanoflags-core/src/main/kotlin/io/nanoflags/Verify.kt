@@ -258,6 +258,16 @@ class VerifyOptions @JvmOverloads constructor(
     val fetchKeys: Boolean = false,
     /** Refuse unsigned bundles. `null`: true on the official edge, false elsewhere. */
     val require: Boolean? = null,
+    /**
+     * Root public keys (Ed25519, [RootKey]) that must endorse any signing key the SDK learns from `GET /v1/keys`
+     * (`docs/design/key-endorsement.md`). `null` (default): the roots embedded in the SDK ([ROOT_PUBLIC_KEYS]) on the
+     * official edge, none elsewhere. With at least one root a fetched key is trusted only if an endorsement for exactly
+     * that (kid, public key) verifies against a root and is currently valid, and the kid is not revoked by a verified
+     * revocation; keys in [publicKeys] and the embedded production keys need no endorsement. An empty list switches the
+     * check off (the earlier behaviour: fetched keys are trusted). Use it for a
+     * self-hosted edge whose keys you endorse with your own roots; never derive it from anything the edge sends.
+     */
+    val endorsementRoots: List<RootKey>? = null,
 ) {
     companion object {
         /** Turns verification off (not recommended: only for a self-hosted edge without signing). */

@@ -20,6 +20,7 @@ from .client import (
 from .shadow import ShadowOptions
 from .engine import ENGINE_VERSION, Evaluation, TraceStep
 from .keys import OFFICIAL_EDGE_URL, OFFICIAL_SIGNING_KEYS
+from .roots import ROOT_KEYS_EMBEDDED, ROOT_PUBLIC_KEYS
 from .store import FileStore, Store
 
 #: Alias: the detail returned by ``*_variation_detail`` (value, reason, matched rule, trace).
@@ -39,6 +40,8 @@ __all__ = [
     "NanoFlagsError",
     "OFFICIAL_EDGE_URL",
     "OFFICIAL_SIGNING_KEYS",
+    "ROOT_KEYS_EMBEDDED",
+    "ROOT_PUBLIC_KEYS",
     "SDK_VERSION",
     "SESSION_HEADER",
     "SUPPORTED_ENGINE_VERSION",

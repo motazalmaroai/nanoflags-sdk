@@ -59,6 +59,8 @@ class FakeEdge:
         self.ws_connects = 0
         self.ws_accept = True
         self.sessions: Dict[str, Dict[str, Any]] = {}
+        #: Overrides the /v1/keys answer (endorsement tests); None: the one key of this edge, without endorsements.
+        self.keys_body: Optional[Dict[str, Any]] = None
         #: X-NanoFlags-Shadow on /v1/bundle answers (None: no session announced).
         self.shadow_header: Optional[str] = None
         #: The /v1/shadow answer: (status, body, headers), or None for 404.
@@ -184,7 +186,8 @@ class FakeEdge:
             def do_GET(self) -> None:  # noqa: N802
                 edge.requests.append({"path": self.path, "headers": dict(self.headers)})
                 if self.path == "/v1/keys":
-                    return self._send(200, json.dumps({"keys": [{**edge.jwk, "alg": "EdDSA", "use": "sig", "status": "active"}]}).encode())
+                    body = edge.keys_body if edge.keys_body is not None else {"keys": [{**edge.jwk, "alg": "EdDSA", "use": "sig", "status": "active"}]}
+                    return self._send(200, json.dumps(body).encode())
                 if edge.status_override:
                     return self._send(edge.status_override, b'{"error":{"code":"x","message":"x"}}')
                 if self.path == "/v1/bundle":

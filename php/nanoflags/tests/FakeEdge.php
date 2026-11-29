@@ -30,6 +30,8 @@ final class FakeEdge implements Transport
     public bool $stale = false;
     public bool $down = false;
     public ?int $statusOverride = null;
+    /** @var array<string, mixed>|null replaces the /v1/keys answer (endorsement tests); null = this edge's one key, no endorsements */
+    public ?array $keysBody = null;
     /** @var list<array{method: string, path: string, headers: array<string, string>}> */
     public array $requests = [];
     /** @var list<array<string, mixed>> */
@@ -87,6 +89,14 @@ final class FakeEdge implements Transport
     {
         $p = new \ReflectionProperty(\NanoFlags\Client::class, 'processKeys');
         $p->setValue(null, []);
+        $r = new \ReflectionProperty(\NanoFlags\Client::class, 'processRevocation');
+        $r->setValue(null, []);
+    }
+
+    /** Signs the current bundle with another key (an attacker's) under this edge's kid. */
+    public function signWith(string $secretKey): void
+    {
+        $this->signature = $this->sign($this->text, $this->revision, $this->checksum, $secretKey);
     }
 
     public function count(string $path): int
@@ -102,7 +112,7 @@ final class FakeEdge implements Transport
             throw new \RuntimeException('connection refused');
         }
         if ($path === '/v1/keys') {
-            return new Response(200, ['content-type' => 'application/json'], (string) json_encode(['keys' => [$this->jwk + ['alg' => 'EdDSA', 'use' => 'sig']]]));
+            return new Response(200, ['content-type' => 'application/json'], (string) json_encode($this->keysBody ?? ['keys' => [$this->jwk + ['alg' => 'EdDSA', 'use' => 'sig']]]));
         }
         if ($this->statusOverride !== null) {
             return new Response($this->statusOverride, [], '{"error":{"code":"x","message":"x"}}');

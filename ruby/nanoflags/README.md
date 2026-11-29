@@ -175,7 +175,9 @@ Use the same process-wide client from every job; evaluations are lock-free reads
   (`NanoFlags::OFFICIAL_SIGNING_KEYS`) and unsigned bundles are refused; a bundle naming an unknown `kid` (key
   rotation) loads `GET /v1/keys` once (at most once a minute). For a self-hosted edge pass
   `verify: { public_keys: [jwk], require: true }` (or `verify: true` to use the edge's `/v1/keys`); `verify: false`
-  turns it off. Bundles signed for another environment than the first accepted one are refused. The raw signed bytes
+  turns it off. `verify: { endorsement_roots: [{ "id" => "primary", "x" => "<base64url>" }] }` makes keys learned from `/v1/keys`
+  valid only with a root-signed endorsement (for a self-hosted edge with its own roots); the SDK embeds no roots yet, so by
+  default nothing changes. Bundles signed for another environment than the first accepted one are refused. The raw signed bytes
   are hashed exactly as served, never a re-serialisation.
 - **Persistence and bootstrap.** `cache_path: "tmp/flags.json"` keeps the last good bundle (atomic write, mode 0600)
   and restores it on start as `"stale"` until the edge confirms it; a restored copy is verified again and ignored if

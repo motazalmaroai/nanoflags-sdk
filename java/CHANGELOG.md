@@ -1,18 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (2026-11-29)
 
-- Key endorsement (fixes "SDK bug 4": a signing key introduced through `GET /v1/keys` was trusted without proof), ported from
-  the JS SDK. Offline root keys sign endorsements of bundle-signing keys and revocations; with roots embedded (or passed with
-  `VerifyOptions.Builder.endorsementRoots(...)`) a key learned from `/v1/keys` is trusted only through a valid, current
-  endorsement for exactly its (kid, public key) and while it is not revoked (the highest verified revocation sequence is kept
-  and stored with the bundle). A rejected key takes the existing bad-signature path (last good bundle kept, client turns
-  stale, rollback floor untouched). Pinned keys and the embedded production key need no endorsement. **Inactive in this
-  version of the code**: `NanoFlagsOptions.ROOT_PUBLIC_KEYS` is empty until the owner generates the roots and a release
-  embeds them, and then behaviour is exactly as before. Additions only: `RootKey`, `NanoFlagsOptions.ROOT_PUBLIC_KEYS`,
-  `NanoFlagsOptions.ROOT_KEYS_EMBEDDED`, `VerifyOptions.Builder.endorsementRoots(List)`, `VerifyOptions.endorsementRoots()`.
-  Specification: `docs/design/key-endorsement.md`; tested against the JS vectors
-  (`nanoflags-java/src/test/resources/key-endorsement-v1.json`, a copy of `packages/sdk/test/vectors/key-endorsement-v1.json`).
+- Key endorsement: this release embeds the NanoFlags root public keys, so signing keys fetched from `/v1/keys` are trusted only
+  with a valid endorsement. The signing key in use today is built in and is unaffected.
+  `NanoFlagsOptions.ROOT_PUBLIC_KEYS` lists the primary and backup roots and `NanoFlagsOptions.ROOT_KEYS_EMBEDDED` is `true`;
+  `VerifyOptions.Builder.endorsementRoots(List)` lets a self-hosted edge use its own roots. Pinned keys need no endorsement.
+  Applies to `nanoflags-java` and `nanoflags-java-openfeature`, which share this version.
 
 ## 0.3.1 (2026-11-27)
 

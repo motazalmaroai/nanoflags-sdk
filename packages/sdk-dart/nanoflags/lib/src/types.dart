@@ -3,7 +3,7 @@ import 'store.dart';
 import 'keys.dart';
 
 /// Version of this SDK (sent as `sdk: "dart/<version>"` with telemetry and in the User-Agent).
-const String sdkVersion = '0.3.2';
+const String sdkVersion = '0.4.0';
 
 /// WebSocket close code of the edge for an environment that was deleted: the SDK stops reconnecting.
 const int closeEnvironmentDeleted = 4004;
@@ -134,13 +134,14 @@ final class VerifyOptions {
   /// Default: with the official edge, verify against the embedded keys ([officialSigningKeys], plus
   /// `GET /v1/keys` once when a bundle names an unknown key id) and refuse unsigned bundles.
   /// With another `baseUrl`, keys come from that edge's `/v1/keys` and unsigned bundles are accepted.
-  const VerifyOptions({this.publicKeys, this.fetchKeys = false, this.require}) : _off = false;
+  const VerifyOptions({this.publicKeys, this.fetchKeys = false, this.require, this.endorsementRoots}) : _off = false;
 
   /// Verification switched off (not recommended; only for self-hosted edges without signing).
   const VerifyOptions.off()
       : publicKeys = null,
         fetchKeys = false,
         require = false,
+        endorsementRoots = null,
         _off = true;
 
   /// Public Ed25519 JWKs (`{kty: OKP, crv: Ed25519, x, kid}`) to verify with. Pinning keys in the
@@ -153,6 +154,15 @@ final class VerifyOptions {
 
   /// Refuse bundles the edge marks as unsigned. Default: true for the official edge.
   final bool? require;
+
+  /// Root public keys (Ed25519, `{'id': …, 'x': …}` with `x` the 43-character base64url public key) that must endorse any
+  /// signing key the SDK learns from `GET /v1/keys` (docs/design/key-endorsement.md). null: the roots embedded in this SDK
+  /// ([rootPublicKeys]) for the official edge, none for any other edge. With at least one root, a fetched key is trusted
+  /// only when an endorsement for exactly that (kid, public key) verifies against a root and is currently valid, and the kid
+  /// is not revoked; keys in [publicKeys] and the embedded production keys need no endorsement. An empty list switches the check
+  /// off (the earlier behaviour: fetched keys are trusted). Use it for a self-hosted edge
+  /// whose keys you endorse with your own roots; never derive it from anything the edge sends.
+  final List<Map<String, Object?>>? endorsementRoots;
   final bool _off;
 
   bool get isOff => _off;

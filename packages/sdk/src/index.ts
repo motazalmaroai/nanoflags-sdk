@@ -30,7 +30,7 @@ export { headText, leafHash, onlyTurnsFlagsOff, parseLeaf, verifyConsistency, ve
 export { OFFICIAL_EDGE_URL, OFFICIAL_SIGNING_KEYS } from "./keys.js";
 export { ROOT_KEYS_EMBEDDED, ROOT_PUBLIC_KEYS, type RootKey } from "./roots.js";
 
-export const SDK_VERSION = "0.8.3";
+export const SDK_VERSION = "0.9.0";
 
 /** Newest bundle format (`bundle.engine`) this SDK can evaluate. Newer bundles are refused; the previous one stays in use. */
 export const SUPPORTED_ENGINE_VERSION = ENGINE_VERSION;

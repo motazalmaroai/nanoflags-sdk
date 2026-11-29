@@ -22,11 +22,13 @@ const vectors = JSON.parse(readFileSync(vectorsPath, "utf8")) as {
 const rootList = (ids: string[]) => ids.map((id) => ({ id, x: vectors.roots[id]! }));
 
 describe("the roots embedded in this SDK", () => {
-  it("are EMPTY until the owner has generated the real roots and a release embeds them (the check is off, the old behaviour stays)", () => {
-    // If this fails because roots were embedded: that is the intended change. Update this test, and make sure
-    // packages/sdk/scripts/assert-roots.mjs passes (primary and backup both present) and the edge serves endorsements.
-    expect(ROOT_PUBLIC_KEYS).toEqual([]);
-    expect(ROOT_KEYS_EMBEDDED).toBe(false);
+  it("are the real primary and backup roots (public keys only), so the endorsement check is on for the official edge", () => {
+    expect(ROOT_PUBLIC_KEYS).toEqual([
+      { id: "primary", x: "2jtTNnUyjrrS52Q5vpwuGsehWMJivIm9cG0qjKlXDCU" },
+      { id: "backup", x: "3bsw7jg15wNm8tSxayC0vpqPlDkB3fc6lpKp4JUsjTo" },
+    ]);
+    expect(ROOT_KEYS_EMBEDDED).toBe(true);
+    expect(checkRoots(ROOT_PUBLIC_KEYS).ok).toBe(true);
   });
 
   it("the release assertion rejects an empty or incomplete list and accepts primary + backup", () => {

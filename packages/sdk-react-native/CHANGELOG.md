@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0 (2026-11-29)
+
+Built on the `@nanoflags/sdk` 0.9.0 core.
+
+- Key endorsement: this release embeds the NanoFlags root public keys, so signing keys fetched from `/v1/keys` are trusted only
+  with a valid endorsement. The signing key in use today is built in and is unaffected.
+
 ## 0.4.3 (2026-11-29)
 
 Patch release (no API change): the first release published with npm Trusted Publishing; built against `@nanoflags/sdk` 0.8.3.

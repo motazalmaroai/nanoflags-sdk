@@ -168,6 +168,16 @@ jobs:
         if: steps.npm.outputs.published == 'false'
         run: pnpm --filter "${{ steps.pkg.outputs.name }}..." --if-present run test
 
+      # The SDK and the React Native package (which bundles the SDK sources) must carry both root public keys. `npm publish`
+      # of a tarball does not run `prepublishOnly`, so the assertion (packages/sdk/scripts/assert-roots.mjs) is made here.
+      - name: Assert the root keys are embedded
+        if: steps.npm.outputs.published == 'false' && (steps.pkg.outputs.name == '@nanoflags/sdk' || steps.pkg.outputs.name == '@nanoflags/react-native')
+        env:
+          NAME: ${{ steps.pkg.outputs.name }}
+        run: |
+          node packages/sdk/scripts/assert-roots.mjs
+          if [ "$NAME" = "@nanoflags/sdk" ]; then node packages/sdk/scripts/assert-roots.mjs --dist; fi
+
       # `pnpm pack` rewrites `workspace:` ranges to real versions; npm publishes the tarball.
       - name: Pack
         id: pack

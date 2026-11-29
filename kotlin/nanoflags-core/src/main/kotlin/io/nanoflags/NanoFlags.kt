@@ -665,6 +665,8 @@ class NanoFlags(sdkKey: String, options: NanoFlagsOptions = NanoFlagsOptions()) 
                     .put("savedAt", JsonValue.Str(isoNow()))
                     .put("raw", JsonValue.Str(s.raw ?: s.bundle.toJson()))
                     .put("sig", s.sig?.toJson() ?: JsonValue.Null)
+                    // The newest verified key revocation (endorsement checking on), verified again when restored.
+                    .apply { verifier?.persistedRevocation()?.let { put("revocation", it) } }
                     .build()
                 store.save(p.toJson()!!)
                 lastPersistedRevision = s.bundle.revision
@@ -672,6 +674,11 @@ class NanoFlags(sdkKey: String, options: NanoFlagsOptions = NanoFlagsOptions()) 
                 emitError(NanoFlagsException(ErrorCode.STORE, "Could not persist the bundle.", cause = e))
             }
         }
+    }
+
+    /** Writes the store again with the bundle in use (a newer key revocation was learned). */
+    internal fun persistCurrent() {
+        snap.value?.let { persist(it) }
     }
 
     private suspend fun restore() {
@@ -689,6 +696,9 @@ class NanoFlags(sdkKey: String, options: NanoFlagsOptions = NanoFlagsOptions()) 
             return
         }
         if (p.field("v") != JsonValue.Num(1.0) || p.field("id") != JsonValue.Str(id)) return
+        // The revocation sequence floor comes back before anything is verified with it (verified again against the roots:
+        // a tampered store cannot lower it, only delete it, like the rollback floor).
+        verifier?.noteRevocation(p.field("revocation"), false)
         val raw = (p.field("raw") as? JsonValue.Str)?.value ?: return
         val bundle = Bundle.parse(raw) ?: return
         if (!bundle.supportsEngine) return emitError(engineError(bundle))

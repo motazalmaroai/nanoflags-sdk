@@ -38,6 +38,8 @@ class FakeEdge(@Volatile var environmentId: String = "env-test-1") : AutoCloseab
     @Volatile var signingKey: Key = key1
     /** Keys served by /v1/keys. */
     val published = CopyOnWriteArrayList(listOf(key1))
+    /** A complete `/v1/keys` body (endorsements, revocation) that replaces the default `{"keys":[…]}` when set. */
+    @Volatile var keysBody: String? = null
 
     @Volatile var revision = 0L
     @Volatile var bundleText = ""
@@ -114,7 +116,7 @@ class FakeEdge(@Volatile var environmentId: String = "env-test-1") : AutoCloseab
             "/v1/keys" -> {
                 keysRequests.incrementAndGet()
                 val keys = published.joinToString(",") { """{"kty":"OKP","crv":"Ed25519","x":"${it.jwk.x}","kid":"${it.kid}","alg":"EdDSA","use":"sig","status":"active"}""" }
-                MockResponse().setBody("""{"keys":[$keys]}""")
+                MockResponse().setBody(keysBody ?: """{"keys":[$keys]}""")
             }
             "/v1/bundle" -> {
                 bundleRequests.incrementAndGet()

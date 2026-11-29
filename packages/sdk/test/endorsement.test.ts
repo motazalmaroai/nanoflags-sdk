@@ -178,11 +178,11 @@ describe("pinned keys and the old behaviour", () => {
     expect(c.revision).toBe(3);
   });
 
-  it("without the option and without embedded roots (today's release state) the official edge behaves as before", async () => {
+  it("with the embedded roots, a fetched key without an endorsement is not trusted on the official edge", async () => {
     const edge = mockRoutes({ "/v1/bundle": await signedResponse(k2, makeBundle(3)), "/v1/keys": keysResponse({ keys: listed(k2) }) });
     const c = client({ fetch: edge.fetch, baseUrl: OFFICIAL_EDGE_URL });
     await c.ready();
-    expect(c.revision).toBe(3);
+    expect(c.revision).toBeNull();
   });
 
   it("another edge without roots of its own is not subject to the check", async () => {

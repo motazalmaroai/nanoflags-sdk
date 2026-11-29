@@ -1,16 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (2026-11-29)
 
-- Key endorsement (SDK bug 4; specification `docs/design/key-endorsement.md` in the NanoFlags repository), ported from the
-  JavaScript SDK and checked against its cross-language test vectors. A signing key learned from `GET /v1/keys` is trusted
-  only through a root-signed endorsement for exactly that (kid, public key), and not after a verified revocation. Keys in
-  `VerifyOptions.PublicKeys` and `NanoFlagsOptions.OfficialSigningKeys` need no endorsement; a rejected key takes the existing
-  bad-signature path (the configuration in use stays, the client turns stale, the rollback floor is untouched).
-- **Inactive for now:** the embedded root list is empty (`NanoFlagsOptions.RootPublicKeys`, `RootKeysEmbedded`), so behaviour is
-  unchanged until a release embeds the roots. New option `VerifyOptions.EndorsementRoots` (a self-hosted edge with its own
-  roots; an empty, non-null list turns the check off) and the type `RootKey`. The newest verified revocation statement is
-  stored next to the persisted bundle.
+- Key endorsement: this release embeds the NanoFlags root public keys, so signing keys fetched from `/v1/keys` are trusted only
+  with a valid endorsement. The signing key in use today is built in and is unaffected.
+  `NanoFlagsOptions.RootPublicKeys` lists the primary and backup roots and `NanoFlagsOptions.RootKeysEmbedded` is `true`;
+  `VerifyOptions.EndorsementRoots` lets a self-hosted edge use its own roots (an empty, non-null list turns the check off).
+  Keys in `VerifyOptions.PublicKeys` need no endorsement. Applies to `NanoFlags` and `NanoFlags.OpenFeature`, which share this version.
+
 ## 0.3.1 (2026-11-27)
 
 - Verification hardening, no API change (refuses older signed revisions, reports rejected updates as stale)

@@ -16,7 +16,8 @@ OpenFeature SDK you use are peer dependencies.
 
 | Provider | `@nanoflags/sdk` | OpenFeature |
 | --- | --- | --- |
-| 0.2.x | `^0.8.0` (0.8.0 and 0.8.1 tested) | `@openfeature/core` `^1.12.0` with `@openfeature/server-sdk` `^1.17.0` or `@openfeature/web-sdk` `^1.4.0` |
+| 0.2.2 and later 0.2.x | `^0.8.0 \|\| ^0.9.0` (0.8.0, 0.8.1 and the 0.9.0 sources tested) | `@openfeature/core` `^1.12.0` with `@openfeature/server-sdk` `^1.17.0` or `@openfeature/web-sdk` `^1.4.0` |
+| 0.2.0, 0.2.1 | `^0.8.0` (0.8.0 and 0.8.1 tested) | same |
 | 0.1.0 | `^0.3.0` only | same |
 
 The range on `@nanoflags/sdk` only covers SDK versions the test suite runs against (the SDK sources and the published

@@ -48,7 +48,7 @@ void main() {
 
   group('rollback protection', () {
     test('a validly signed older revision is refused as rollback, the config stays, the client turns stale', () async {
-      await edge.publish(doc(5));
+      final r5 = await edge.publish(doc(5));
       final c = client();
       final errors = <NanoFlagsException>[];
       final revisions = <int>[];
@@ -66,8 +66,10 @@ void main() {
       expect(errors.single.message, contains('older than r5'));
       expect(c.status, NanoFlagsStatus.stale);
 
-      // The edge confirms the current revision: ready again; newer revisions are adopted as usual.
-      await edge.publish(doc(5), push: false);
+      // The edge confirms the current revision (the very same r5, same checksum: not a new update): ready again;
+      // newer revisions are adopted as usual. (Publishing doc(5) anew would mint a new checksum, which the client
+      // rightly reports as an update, as the JavaScript SDK does.)
+      edge.current = r5;
       await c.refresh();
       expect(c.status, NanoFlagsStatus.ready);
       await edge.publish(doc(6), push: false);

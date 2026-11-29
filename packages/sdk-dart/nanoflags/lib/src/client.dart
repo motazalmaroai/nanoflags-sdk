@@ -14,6 +14,7 @@ import 'platform/platform.dart' as platform;
 import 'shadow.dart';
 import 'sse.dart';
 import 'types.dart';
+import 'endorse.dart';
 import 'verify.dart';
 
 /// Opens a WebSocket (injectable for tests). [headers] is empty on the web, where the key travels
@@ -25,6 +26,9 @@ const int _maxBatch = 50;
 const int _maxEventValueChars = 1024;
 const Duration _requestTimeout = Duration(seconds: 10);
 const Duration _keysRefetch = Duration(minutes: 1);
+
+/// With endorsement checking on, `/v1/keys` is reloaded in the background this often while an endorsed key is in use (to learn revocations).
+const Duration _keysRevalidate = Duration(hours: 1);
 const Duration _liveConnectTimeout = Duration(seconds: 10);
 const Duration _livePing = Duration(seconds: 30);
 const Duration _livePongTimeout = Duration(seconds: 10);
@@ -149,6 +153,7 @@ class NanoFlagsClient {
     _id = murmur3('$_baseUrl|${options.sdkKey}').toRadixString(16).padLeft(8, '0');
     _liveUri = RegExp(r'^https?://', caseSensitive: false).hasMatch(_baseUrl) ? Uri.parse('ws${_baseUrl.substring(4)}/v1/live') : null;
     _verify = _verifyConfig();
+    _endorsementRoots = _endorsementRootList();
     _start();
   }
 
@@ -162,6 +167,7 @@ class NanoFlagsClient {
   late final String _id;
   late final Uri? _liveUri;
   late final _VerifyConfig? _verify;
+  late final List<Object?> _endorsementRoots;
 
   // ---- state. `_bundle` is only ever replaced as a whole, so every evaluation sees one consistent revision.
   Map<String, Object?> _context;
@@ -268,6 +274,12 @@ class NanoFlagsClient {
   List<ImportedKey> _fetchedKeys = const [];
   DateTime? _keysFetchedAt;
   Future<void>? _keysFetching;
+  DateTime? _keysRevalidateAt;
+
+  // key endorsement (docs/design/key-endorsement.md): with at least one root a fetched key is trusted only through a root-signed endorsement
+  Future<List<ImportedKey>>? _rootKeys;
+  RevocationState? _revocation;
+  final Expando<List<Window>> _endorsedWindows = Expando();
 
   // telemetry
   final List<_QueuedEvent> _queue = [];
@@ -538,6 +550,52 @@ class NanoFlagsClient {
     return null;
   }
 
+  /// Endorsement roots: `verify.endorsementRoots`, else the roots embedded in this SDK for the official edge, else none
+  /// (= the earlier behaviour: fetched keys are trusted).
+  List<Object?> _endorsementRootList() {
+    final given = _options.verify.endorsementRoots;
+    if (given != null) return List<Object?>.unmodifiable(given);
+    return _baseUrl == officialEdgeUrl ? rootPublicKeys : const [];
+  }
+
+  bool get _endorsing => _endorsementRoots.isNotEmpty;
+
+  int get _nowSeconds => DateTime.now().millisecondsSinceEpoch ~/ 1000;
+
+  /// A fetched key is usable when it is not endorsement-checked (checking off), or an endorsement window holds `now` and its kid is not revoked.
+  bool _keyUsable(ImportedKey k) {
+    if (!_endorsing) return true;
+    final windows = _endorsedWindows[k];
+    if (windows == null) return false;
+    final kid = k.kid;
+    if (kid != null && (_revocation?.kids.contains(kid) ?? false)) return false;
+    final now = _nowSeconds;
+    return windows.any((w) => inWindow(w, now));
+  }
+
+  Future<List<ImportedKey>> _loadRoots() => _rootKeys ??= Future.value(importRoots(_endorsementRoots));
+
+  /// Takes a revocation statement into account when a root signed it and it is not older than the one already held.
+  Future<void> _noteRevocation(Object? doc, {required bool save}) async {
+    if (doc == null) return;
+    try {
+      final r = await verifyRevocation(doc, await _loadRoots());
+      final held = _revocation;
+      if (r == null || (held != null && r.sequence < held.sequence)) return; // unsigned, malformed, or a replay of an older list
+      final next = applyRevocation(held, r, revocationDoc(r));
+      _revocation = next;
+      if (save && !identical(next, held)) _persist();
+    } catch (_) {
+      // an unusable statement is ignored
+    }
+  }
+
+  /// With endorsement checking on, the stored revocation floor is read before a network answer is verified (bounded wait).
+  Future<void> _revocationFloorReady() async {
+    final restoring = _restoring;
+    if (_endorsing && !_restoreDone && restoring != null) await Future.any([restoring, Future<void>.delayed(_restoreWait)]);
+  }
+
   Map<String, String> _headers({bool auth = true}) => {
         if (auth) 'Authorization': 'Bearer ${_options.sdkKey}',
         if (!platform.keyInSubprotocol) 'User-Agent': _userAgent,
@@ -629,6 +687,7 @@ class NanoFlagsClient {
       'savedAt': DateTime.now().toUtc().toIso8601String(),
       'raw': raw,
       if (_sig != null) 'sig': _sig!.toJson(),
+      if (_revocation != null) 'revocation': _revocation!.doc,
     });
     // Writes are serialised so an older bundle can never overwrite a newer one.
     _storeChain = _storeChain.then((_) => store.write(_id, payload)).catchError((Object _) {
@@ -643,6 +702,9 @@ class NanoFlagsClient {
       final text = await store.read(_id);
       if (text == null || _closed) return;
       final p = jsonDecode(text);
+      // The revocation sequence floor comes back before anything is verified with it (re-verified against the roots: a
+      // tampered store cannot lower it, only delete it, like the rollback floor).
+      if (_endorsing && p is Map && p['v'] == 1 && p['id'] == _id && p['revocation'] != null) await _noteRevocation(p['revocation'], save: false);
       if (p is! Map || p['v'] != 1 || p['id'] != _id || p['raw'] is! String) return;
       final raw = p['raw'] as String;
       final parsed = jsonDecode(raw);
@@ -690,10 +752,28 @@ class NanoFlagsClient {
     final res = await _request('GET', '/v1/keys', auth: false); // public endpoint: the SDK key is not sent
     if (res.statusCode != 200) throw NanoFlagsException('Signing keys request failed with HTTP ${res.statusCode}.', NanoFlagsErrorCode.signature, res.statusCode);
     final body = jsonDecode(utf8.decode(res.bodyBytes));
+    if (_endorsing) {
+      // Nothing in `keys` is trusted on its own: only (kid, public key) pairs a root has endorsed, and only until revoked.
+      await _noteRevocation(body is Map ? body['revocation'] : null, save: true);
+      final roots = await _loadRoots();
+      final trusted = await endorsedKeys(body is Map && body['endorsements'] is List ? (body['endorsements'] as List).cast<Object?>() : const [], roots);
+      if (trusted.isEmpty) throw const NanoFlagsException('The edge returned no endorsed signing keys.', NanoFlagsErrorCode.signature);
+      final out = <ImportedKey>[];
+      for (final t in trusted) {
+        _endorsedWindows[t.key] = t.windows;
+        out.add(t.key);
+      }
+      return out;
+    }
     final keys = importPublicKeys(body is Map && body['keys'] is List ? body['keys'] as List : const []);
     if (keys.isEmpty) throw const NanoFlagsException('The edge returned no usable signing keys.', NanoFlagsErrorCode.signature);
     return keys;
   }
+
+  Future<void> _startKeyFetch() => _keysFetching ??= _fetchKeys().then((keys) {
+        _fetchedKeys = keys;
+        _keysFetchedAt = DateTime.now();
+      }).whenComplete(() => _keysFetching = null);
 
   /// Keys to verify a signature by `kid` with: the pinned / embedded keys plus those fetched from
   /// `/v1/keys`. With `refetch`, a key id none of them has (rotation) loads `/v1/keys` once — again
@@ -702,18 +782,24 @@ class NanoFlagsClient {
     final verify = _verify;
     if (verify == null) return const [];
     final base = verify.keys;
-    List<ImportedKey> all() => [...base, ..._fetchedKeys];
+    List<ImportedKey> all() => [...base, ..._fetchedKeys.where(_keyUsable)];
     if (!verify.refetch) return base;
     final known = all();
+    final fetchedAt = _keysFetchedAt;
+    if (_endorsing && _fetchedKeys.isNotEmpty && fetchedAt != null && DateTime.now().difference(fetchedAt) > _keysRevalidate) {
+      final at = _keysRevalidateAt;
+      if (at == null || DateTime.now().difference(at) > _keysRefetch) {
+        // Learn newer revocations without making this verification wait for the network; a failure is retried after a minute.
+        _keysRevalidateAt = DateTime.now();
+        unawaited(_startKeyFetch().catchError((Object _) {}));
+      }
+    }
     if (known.isNotEmpty && (kid == null || known.any((k) => k.kid == kid))) return known;
     final at = _keysFetchedAt;
     if (at != null && DateTime.now().difference(at) < _keysRefetch) return known;
-    _keysFetching ??= _fetchKeys().then((keys) {
-      _fetchedKeys = keys;
-      _keysFetchedAt = DateTime.now();
-    }).whenComplete(() => _keysFetching = null);
+    final fetching = _startKeyFetch();
     try {
-      await _keysFetching;
+      await fetching;
     } catch (e) {
       // Without any key the bundle cannot be checked (the next bundle tries again). With embedded keys the
       // failed reload counts as this minute's reload, so a bad key id cannot make every poll ask for keys.
@@ -753,6 +839,7 @@ class NanoFlagsClient {
     final info = SignatureInfo(signature: signature, kid: kid, environmentId: environmentId, revision: rev, checksum: checksum);
     List<ImportedKey> keys;
     try {
+      await _revocationFloorReady();
       keys = await _loadKeys(kid);
     } catch (e) {
       throw reject('the signing keys could not be loaded (${e is NanoFlagsException ? e.message : e}).');
@@ -1008,6 +1095,7 @@ class NanoFlagsClient {
       info = SignatureInfo(signature: signature, kid: m['kid'] is String ? m['kid'] as String : null, environmentId: environmentId, revision: revision, checksum: pushedChecksum);
       var ok = false;
       try {
+        await _revocationFloorReady();
         ok = await verifyBundleText(await _loadKeys(info.kid), info, text);
       } catch (_) {
         ok = false;
@@ -1372,12 +1460,12 @@ class NanoFlagsClient {
   Future<List<ImportedKey>> _shadowKeys(String? kid) async {
     if (_verify != null) return _loadKeys(kid);
     final at = _shadowKeysAt;
-    final known = _shadowFetchedKeys;
+    final known = _shadowFetchedKeys.where(_keyUsable).toList();
     if (known.isNotEmpty && (kid == null || known.any((k) => k.kid == kid))) return known;
     if (at != null && DateTime.now().difference(at) < _keysRefetch) return known;
     _shadowKeysAt = DateTime.now();
     _shadowFetchedKeys = await _fetchKeys();
-    return _shadowFetchedKeys;
+    return _shadowFetchedKeys.where(_keyUsable).toList();
   }
 
   /// Loads and verifies a shadow bundle. Only a bundle signed for this session, with a matching marker inside, is used.

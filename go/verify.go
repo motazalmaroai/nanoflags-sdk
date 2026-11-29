@@ -44,6 +44,15 @@ type VerifyOptions struct {
 	// Require refuses bundles that carry no signature (the edge's unsigned fallback). nil: true
 	// on the official edge, false elsewhere.
 	Require *bool
+	// EndorsementRoots are root public keys (Ed25519) that must endorse any signing key this client
+	// learns from `GET /v1/keys` (key endorsement, docs/design/key-endorsement.md). nil: the roots
+	// embedded in this SDK on the official edge (none are embedded yet) and no check elsewhere. A
+	// non-empty list turns the check on: a fetched key is trusted only when a current endorsement for
+	// exactly that (kid, public key) verifies against one of these roots and the kid is not revoked.
+	// Keys in PublicKeys and OfficialSigningKeys need no endorsement. An empty, non-nil list turns the
+	// check off. Use it for a self-hosted edge whose keys you endorse with your own roots; never
+	// derive it from anything the edge sends.
+	EndorsementRoots []RootKey
 }
 
 type signatureInfo struct {
@@ -57,6 +66,9 @@ type signatureInfo struct {
 type publicKey struct {
 	kid string // "" = no key id
 	key ed25519.PublicKey
+	// windows are the validity windows of the endorsements that vouch for a fetched key (nil: not
+	// endorsement-checked: pinned, embedded, or checking off).
+	windows []window
 }
 
 func isPublicEd25519(k JWK) bool {

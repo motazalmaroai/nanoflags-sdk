@@ -1,6 +1,6 @@
 {
   "name": "@nanoflags/openfeature-provider",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "OpenFeature provider for NanoFlags (JavaScript server and web SDKs): local, synchronous evaluation through @nanoflags/sdk.",
   "keywords": [
     "openfeature",
@@ -77,7 +77,7 @@
     "prepublishOnly": "pnpm run build && pnpm run typecheck && pnpm run test"
   },
   "peerDependencies": {
-    "@nanoflags/sdk": "^0.8.0",
+    "@nanoflags/sdk": "^0.8.0 || ^0.9.0",
     "@openfeature/core": "^1.12.0",
     "@openfeature/server-sdk": "^1.17.0",
     "@openfeature/web-sdk": "^1.4.0"

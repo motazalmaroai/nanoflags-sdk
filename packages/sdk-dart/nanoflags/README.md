@@ -17,7 +17,7 @@ keys (`nf_srv_…`) are refused with an `ArgumentError`.
 
 ```yaml
 dependencies:
-  nanoflags: ^0.3.2
+  nanoflags: ^0.4.0
 ```
 
 ## Quickstart

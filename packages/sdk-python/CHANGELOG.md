@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0 (2026-11-29)
+
+- Key endorsement: this release embeds the NanoFlags root public keys, so signing keys fetched from `/v1/keys` are trusted only
+  with a valid endorsement. The signing key in use today is built in and is unaffected.
+  `ROOT_PUBLIC_KEYS` lists the primary and backup roots and `ROOT_KEYS_EMBEDDED` is `True`; `VerifyOptions(endorsement_roots=[{"id", "x"}, ...])`
+  lets a self-hosted edge use its own roots. Pinned keys need no endorsement.
+
 ## 0.3.2 (2026-11-27)
 
 - Verification hardening, no API change (refuses older signed revisions, reports rejected updates as stale)

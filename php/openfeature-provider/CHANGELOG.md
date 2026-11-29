@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0 (2026-11-29)
+
+- Requires `nanoflags/nanoflags` ^0.4, the release that embeds the NanoFlags root public keys (key endorsement). Composer's `^0.3`
+  excluded 0.4.0. No code changes.
+
 ## 0.3.0 (2026-11-21)
 
 - Requires `nanoflags/nanoflags` ^0.3 (version and date operators). Composer's `^0.2` excluded 0.3.0. No code changes.

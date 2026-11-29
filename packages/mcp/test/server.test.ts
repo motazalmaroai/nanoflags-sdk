@@ -150,6 +150,31 @@ describe("protocol", () => {
     expect(await call(server, "get_change_status", { change: "nope" })).toMatchObject({ isError: true });
     expect(calls).toHaveLength(0);
   });
+
+  it("refuses project and environment arguments that are not keys, before calling the API", async () => {
+    const { api, calls } = mockApi(() => undefined);
+    const server = createServer({ api, defaultProject: "commerce" });
+    const bad = ["../admin", "a/b", "a?x=1", "a#b", "Prod", "-x", "x y", "%2e%2e", "a".repeat(64), ""];
+    for (const v of bad) {
+      expect(await call(server, "get_flag", { flag: "ok", project: v })).toMatchObject({ isError: true });
+      expect(await call(server, "update_draft", { flag: "ok", environment: v, enabled: true })).toMatchObject({ isError: true });
+      expect(await call(server, "get_flag_usage", { flag: "ok", environment: v })).toMatchObject({ isError: true });
+      expect(await call(server, "preview_change", { environment: v })).toMatchObject({ isError: true });
+    }
+    expect(await call(server, "list_flags", { project: "../x" })).toMatchObject({ isError: true, content: [{ text: "arguments.project has an invalid format." }] });
+    expect(await call(createServer({ api, defaultProject: "bad/key" }), "list_flags", {})).toMatchObject({ isError: true });
+    expect(calls).toHaveLength(0);
+  });
+
+  it("keeps valid project and environment keys working (hyphen, underscore, digits, 63 characters)", () => {
+    for (const t of TOOLS) {
+      const props = ((t.inputSchema as { properties?: Record<string, { pattern?: string }> }).properties ?? {}) as Record<string, { pattern?: string }>;
+      for (const k of ["project", "environment"]) if (props[k]) {
+        const re = new RegExp(props[k]!.pattern!);
+        for (const ok of ["commerce", "my-project", "my_project", "p1", "0abc", "a".repeat(63), "11111111-2222-3333-4444-555555555555"]) expect(re.test(ok), `${t.name}.${k} ${ok}`).toBe(true);
+      }
+    }
+  });
 });
 
 describe("tools", () => {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.3 (2026-11-29)
+
+Patch release (no API change): the first release published with npm Trusted Publishing; built against `@nanoflags/sdk` 0.8.3.
+
 ## 0.4.2 (2026-11-27)
 
 - Verification hardening, no API change.

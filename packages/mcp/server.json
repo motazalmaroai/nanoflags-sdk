@@ -3,7 +3,7 @@
   "name": "io.github.motazalmaroai/nanoflags",
   "title": "NanoFlags",
   "description": "Feature flags for AI agents: create flags, edit drafts, open change requests. People approve.",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "websiteUrl": "https://nanoflags.io/docs/ai-agents",
   "repository": {
     "url": "https://github.com/motazalmaroai/nanoflags-sdk",
@@ -15,7 +15,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@nanoflags/mcp",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "runtimeHint": "npx",
       "transport": { "type": "stdio" },
       "environmentVariables": [

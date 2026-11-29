@@ -13,6 +13,8 @@
 import { ENGINE_VERSION, evaluate as engineEvaluate, exposureOf, murmur3, supportsEngine, type Bundle, type Condition, type Context, type Evaluation, type JsonValue } from "@nanoflags/engine";
 import { unitHash } from "./sha256.js";
 import { OFFICIAL_EDGE_URL, OFFICIAL_SIGNING_KEYS } from "./keys.js";
+import { ROOT_PUBLIC_KEYS, type RootKey } from "./roots.js";
+import { applyRevocation, revocationDoc, endorsedKeys, importRoots, inWindow, verifyRevocation, type EndorsedKey, type RevocationState } from "./endorse.js";
 import { defaultStore, type Store } from "./store.js";
 import { readSse } from "./sse.js";
 import { importPublicKeys, isPublicEd25519Jwk, rawMember, verifyBundleText, verifyShadowText, type ImportedKey, type SignatureCrypto, type SignatureInfo, type VerifyOptions } from "./verify.js";
@@ -26,8 +28,9 @@ export type { SignatureCrypto, VerifyOptions } from "./verify.js";
 export type { ShadowOptions, ShadowReport } from "./shadow.js";
 export { headText, leafHash, onlyTurnsFlagsOff, parseLeaf, verifyConsistency, verifyInclusion, type LogEvidence, type LogLeaf, type TreeHead } from "./log.js";
 export { OFFICIAL_EDGE_URL, OFFICIAL_SIGNING_KEYS } from "./keys.js";
+export { ROOT_KEYS_EMBEDDED, ROOT_PUBLIC_KEYS, type RootKey } from "./roots.js";
 
-export const SDK_VERSION = "0.8.2";
+export const SDK_VERSION = "0.8.3";
 
 /** Newest bundle format (`bundle.engine`) this SDK can evaluate. Newer bundles are refused; the previous one stays in use. */
 export const SUPPORTED_ENGINE_VERSION = ENGINE_VERSION;
@@ -472,6 +475,8 @@ interface Persisted {
   cosign?: { kid: string; signature: string } | null;
   /** The newest transparency-log head this client has verified (`verifyLog`): the next one must extend it. */
   logHead?: TreeHead | null;
+  /** The newest verified key-revocation statement, verbatim (endorsement checking on); verified again when restored. */
+  revocation?: unknown;
 }
 
 const MAX_QUEUE = 500;
@@ -489,6 +494,8 @@ const MAX_SESSIONS = 1000;
 const SESSION_MISS_TTL_MS = 15_000;
 const SESSION_ERROR_TTL_MS = 3_000;
 const KEYS_REFETCH_MS = 60_000;
+/** With endorsement checking on, `/v1/keys` is reloaded in the background this often while an endorsed key is in use (to learn revocations). */
+const KEYS_REVALIDATE_MS = 3_600_000;
 const STORAGE_KEY = "nanoflags:session";
 const LIVE_CONNECT_TIMEOUT_MS = 10_000;
 const LIVE_PING_MS = 30_000;
@@ -686,9 +693,31 @@ export function createClient(options: ClientOptions): NanoFlagsClient {
     warnedServerKeyInBrowser = true;
     warn("A server key (nf_srv_…) is being used in a browser. Server keys are secrets and must never be shipped to browsers: anyone can read them from the page. Create a client key (nf_pub_…) for browser code; it receives only client-exposed flags.");
   }
+  /**
+   * Endorsement checking (SDK bug 4, docs/design/key-endorsement.md): with at least one root, a key learned from `/v1/keys` is
+   * trusted only through a root-signed endorsement. Roots: `verify.endorsementRoots`, else the roots embedded in this SDK for the
+   * official edge, else none (= the earlier behaviour: fetched keys are trusted; also the case while the SDK embeds no roots).
+   */
+  const endorsementRoots: readonly RootKey[] = (() => {
+    const v = options.verify;
+    if (v && typeof v === "object" && Array.isArray(v.endorsementRoots)) return v.endorsementRoots;
+    return official ? ROOT_PUBLIC_KEYS : [];
+  })();
+  const endorsing = endorsementRoots.length > 0;
+  let rootKeys: Promise<ImportedKey[]> | null = null;
+  /** Highest verified revocation statement (kept in memory; persisted with the bundle when a store exists). */
+  let revocation: RevocationState | null = null;
+  const nowSeconds = () => Math.floor(Date.now() / 1000);
+  /** A fetched key is usable when it is not endorsement-checked (checking off), or an endorsement window holds `now` and its kid is not revoked. */
+  const usable = (k: ImportedKey): boolean => {
+    const e = k as Partial<EndorsedKey>;
+    if (!endorsing || !e.windows) return !endorsing;
+    return !(k.kid !== null && revocation?.kids.has(k.kid)) && e.windows.some((w) => inWindow(w, nowSeconds()));
+  };
   let pinnedKeys: Promise<ImportedKey[]> | null = null;
   let fetchedKeys: ImportedKey[] = [];
   let keysFetchedAt = 0;
+  let keysRevalidateAt = 0;
   let keysFetching: Promise<void> | null = null;
   let pinnedEnvironment: string | null = null;
   /** Shadow fetches waiting for the first verification to pin the environment (`awaitPinnedEnvironment`). */
@@ -832,7 +861,7 @@ export function createClient(options: ClientOptions): NanoFlagsClient {
 
   function persist() {
     if (!store || !bundle) return;
-    const payload: Persisted = { v: 1, id, etag, checksum, savedAt: new Date().toISOString(), bundle, ...(sig ? { sig } : {}), ...(sig && rawText !== null ? { raw: rawText } : {}), ...(cosignInUse ? { cosign: cosignInUse } : {}), ...(logHead ? { logHead } : {}) };
+    const payload: Persisted = { v: 1, id, etag, checksum, savedAt: new Date().toISOString(), bundle, ...(sig ? { sig } : {}), ...(sig && rawText !== null ? { raw: rawText } : {}), ...(cosignInUse ? { cosign: cosignInUse } : {}), ...(logHead ? { logHead } : {}), ...(revocation ? { revocation: revocation.doc } : {}) };
     void Promise.resolve()
       .then(() => store.set(JSON.stringify(payload)))
       .catch(() => emitError(new NanoFlagsError("Could not persist the bundle.", "store")));
@@ -844,6 +873,9 @@ export function createClient(options: ClientOptions): NanoFlagsClient {
       const raw = await store.get();
       if (!raw || closed) return;
       const p = JSON.parse(raw) as Partial<Persisted>;
+      // The revocation sequence floor comes back before anything is verified with it (re-verified against the roots: a
+      // tampered store cannot lower it, only delete it, like the rollback floor).
+      if (endorsing && p.v === 1 && p.id === id && p.revocation !== undefined) await noteRevocation(p.revocation, false);
       if (p.v !== 1 || p.id !== id || !isBundle(p.bundle)) return;
       if (!supportsEngine(p.bundle)) {
         const err = engineError(p.bundle);
@@ -933,12 +965,42 @@ export function createClient(options: ClientOptions): NanoFlagsClient {
       // Public endpoint: the SDK key is deliberately not sent.
       const res = await doFetch(`${baseUrl}/v1/keys`, { method: "GET", signal: ac.signal });
       if (!res.ok) throw new NanoFlagsError(`Signing keys request failed with HTTP ${res.status}.`, "signature", res.status);
-      const body = (await res.json()) as { keys?: unknown } | null;
+      const body = (await res.json()) as { keys?: unknown; endorsements?: unknown; revocation?: unknown } | null;
+      if (endorsing) {
+        // Nothing in `keys` is trusted on its own: only (kid, public key) pairs a root has endorsed, and only until revoked.
+        await noteRevocation(body?.revocation, true);
+        const roots = await loadRoots();
+        const trusted = await endorsedKeys(Array.isArray(body?.endorsements) ? body.endorsements : [], roots, cryptoImpl);
+        if (trusted.length === 0) throw new NanoFlagsError("The edge returned no endorsed signing keys.", "signature");
+        return trusted;
+      }
       const keys = await importPublicKeys(Array.isArray(body?.keys) ? body.keys : [], cryptoImpl);
       if (keys.length === 0) throw new NanoFlagsError("The edge returned no usable signing keys.", "signature");
       return keys;
     } finally {
       clearTimeout(t);
+    }
+  }
+
+  function loadRoots(): Promise<ImportedKey[]> {
+    const p = (rootKeys ??= importRoots(endorsementRoots, cryptoImpl));
+    p.catch(() => {
+      if (rootKeys === p) rootKeys = null;
+    });
+    return p;
+  }
+
+  /** Takes a revocation statement into account when a root signed it and it is not older than the one already held. */
+  async function noteRevocation(doc: unknown, save: boolean): Promise<void> {
+    if (doc === undefined || doc === null) return;
+    try {
+      const r = await verifyRevocation(doc, await loadRoots());
+      if (!r || (revocation && r.sequence < revocation.sequence)) return; // unsigned, malformed, or a replay of an older list
+      const before = revocation;
+      revocation = applyRevocation(revocation, r, revocationDoc(r));
+      if (save && revocation !== before) persist();
+    } catch {
+      /* an unusable statement is ignored */
     }
   }
 
@@ -957,19 +1019,17 @@ export function createClient(options: ClientOptions): NanoFlagsClient {
       });
       base = await p;
     }
-    const all = () => [...base, ...fetchedKeys];
+    const all = () => [...base, ...fetchedKeys.filter(usable)];
     if (!verifyOpt.refetch) return base;
     const known = all();
+    if (endorsing && fetchedKeys.length > 0 && Date.now() - keysFetchedAt > KEYS_REVALIDATE_MS && Date.now() - keysRevalidateAt > KEYS_REFETCH_MS) {
+      // Learn newer revocations without making this verification wait for the network; a failure is retried after a minute.
+      keysRevalidateAt = Date.now();
+      void startKeyFetch().catch(() => undefined);
+    }
     if (known.length > 0 && (kid === null || known.some((k) => k.kid === kid))) return known;
     if (keysFetchedAt !== 0 && Date.now() - keysFetchedAt < KEYS_REFETCH_MS) return known;
-    keysFetching ??= fetchKeys()
-      .then((keys) => {
-        fetchedKeys = keys;
-        keysFetchedAt = Date.now();
-      })
-      .finally(() => {
-        keysFetching = null;
-      });
+    startKeyFetch();
     try {
       await keysFetching;
     } catch (e) {
@@ -979,6 +1039,22 @@ export function createClient(options: ClientOptions): NanoFlagsClient {
       keysFetchedAt = Date.now();
     }
     return all();
+  }
+
+  /** With endorsement checking on, the stored revocation floor is read before a network answer is verified (bounded wait). */
+  async function revocationFloorReady(): Promise<void> {
+    if (endorsing && !restoreDone && restoring) await Promise.race([restoring, new Promise<void>((r) => unref(setTimeout(r, RESTORE_WAIT_MS)))]);
+  }
+
+  function startKeyFetch(): Promise<void> {
+    return (keysFetching ??= fetchKeys()
+      .then((keys) => {
+        fetchedKeys = keys;
+        keysFetchedAt = Date.now();
+      })
+      .finally(() => {
+        keysFetching = null;
+      }));
   }
 
   /** Returns the bundle to adopt, or throws a NanoFlagsError with code "signature". */
@@ -1003,6 +1079,7 @@ export function createClient(options: ClientOptions): NanoFlagsClient {
     const info: SignatureInfo = { signature, kid, environmentId, revision, checksum: body.checksum };
     let keys: ImportedKey[];
     try {
+      await revocationFloorReady();
       keys = await loadKeys(kid);
     } catch (e) {
       throw reject(`the signing keys could not be loaded (${e instanceof Error ? e.message : String(e)}).`);
@@ -1387,6 +1464,7 @@ export function createClient(options: ClientOptions): NanoFlagsClient {
       info = { signature: m.signature, kid: typeof m.kid === "string" ? m.kid : null, environmentId: m.environmentId, revision, checksum: pushedChecksum };
       let ok = false;
       try {
+        await revocationFloorReady();
         ok = await verifyBundleText(await loadKeys(info.kid), info, text, cryptoImpl);
       } catch {
         ok = false;
@@ -1938,7 +2016,7 @@ export function createClient(options: ClientOptions): NanoFlagsClient {
     p.catch(() => {
       if (shadowKeys === p) shadowKeys = null;
     });
-    return p;
+    return (await p).filter(usable);
   }
 
   /** Loads and verifies a shadow bundle. Only a bundle signed for this session, with a matching marker inside, is used. */

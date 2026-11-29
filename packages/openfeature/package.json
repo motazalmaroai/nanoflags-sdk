@@ -1,6 +1,6 @@
 {
   "name": "@nanoflags/openfeature-provider",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "OpenFeature provider for NanoFlags (JavaScript server and web SDKs): local, synchronous evaluation through @nanoflags/sdk.",
   "keywords": [
     "openfeature",

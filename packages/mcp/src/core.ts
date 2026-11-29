@@ -15,7 +15,7 @@ import { capResult } from "./limits.js";
 import { provenanceHeaders } from "./provenance.js";
 import { TOOLS, ToolInputError, validate, type TokenInfo, type Tool, type ToolContext } from "./tools.js";
 
-export const VERSION = "0.3.0";
+export const VERSION = "0.3.1";
 /** Handshake-based revisions answered by `initialize`, preferred first. */
 export const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 /** Per-request-metadata revisions (no handshake). */

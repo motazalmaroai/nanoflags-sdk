@@ -48,14 +48,18 @@ namespace NanoFlags
 
         internal sealed class Key
         {
-            internal Key(string? kid, byte[] raw)
+            internal Key(string? kid, byte[] raw, IReadOnlyList<Endorsements.Window>? windows = null)
             {
                 Kid = string.IsNullOrEmpty(kid) ? null : kid;
                 Raw = raw;
+                Windows = windows;
             }
 
             internal string? Kid { get; }
             internal byte[] Raw { get; }
+
+            /// <summary>The validity windows of the endorsements that vouch for a fetched key (null: not endorsement-checked: pinned, embedded, or checking off).</summary>
+            internal IReadOnlyList<Endorsements.Window>? Windows { get; }
         }
 
         internal static List<Key> ImportKeys(IEnumerable<Jwk?> jwks)

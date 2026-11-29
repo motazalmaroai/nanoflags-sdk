@@ -20,6 +20,17 @@ namespace NanoFlags
         public static IReadOnlyList<Jwk> OfficialSigningKeys { get; } = new[] { Jwk.Ed25519("wQu1EsaE-yTjqpUbibGyBrajy3IiRb7LyaiqeYRxG4U", "k1") };
 
         /// <summary>
+        /// The root public keys embedded in this SDK (key endorsement, docs/design/key-endorsement.md). EMPTY ON PURPOSE until the
+        /// owner has generated the real primary and backup roots offline and a release embeds them: while it is empty the
+        /// endorsement check is off and keys listed by <c>GET /v1/keys</c> are trusted as before. With at least one root the
+        /// check is on for the official edge. The same list as the JavaScript SDK (<c>packages/sdk/src/roots.ts</c>).
+        /// </summary>
+        public static IReadOnlyList<RootKey> RootPublicKeys { get; } = Array.Empty<RootKey>();
+
+        /// <summary>True when at least one root is embedded, that is, when the endorsement check is on by default for the official edge.</summary>
+        public static bool RootKeysEmbedded => RootPublicKeys.Count > 0;
+
+        /// <summary>
         /// <c>https://EDGE.nanoflags.io:443/</c>, a trailing dot or trailing slashes are the official edge (<see cref="OfficialEdgeUrl"/>);
         /// anything else (another host, another scheme or port, a path, user info, a query) is left as given (trailing slashes removed).
         /// </summary>
@@ -93,6 +104,9 @@ namespace NanoFlags
         public EventHandler<NanoFlagsException>? OnError { get; set; }
 
         internal Func<double> Random { get; set; } = DefaultRandom;
+
+        /// <summary>The clock of the key cache and of endorsement validity (tests set it; default UTC now).</summary>
+        internal Func<DateTime>? Clock { get; set; }
 
         private static readonly Random Rng = new Random();
 

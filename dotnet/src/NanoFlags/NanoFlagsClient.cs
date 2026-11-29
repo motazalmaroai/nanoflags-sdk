@@ -667,6 +667,13 @@ namespace NanoFlags
 
         internal static string IsoNow() => DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
 
+        /// <summary>Writes the configuration in use again (a newly learned revocation statement is stored next to it).</summary>
+        internal async Task PersistCurrentAsync()
+        {
+            var s = Snap;
+            if (s != null) await PersistAsync(s).ConfigureAwait(false);
+        }
+
         internal async Task PersistAsync(Snapshot s)
         {
             var store = Cfg.Store;
@@ -678,6 +685,8 @@ namespace NanoFlags
             doc.Append(",\"savedAt\":").Append(new JsonValue.Str(IsoNow()).ToJson());
             doc.Append(",\"bundle\":").Append(raw);
             if (s.Sig != null) doc.Append(",\"sig\":").Append(s.Sig.ToJson().ToJson());
+            var revocation = Verifier?.RevocationDocument();
+            if (revocation != null) doc.Append(",\"revocation\":").Append(revocation.ToJson());
             doc.Append('}');
             try
             {
@@ -716,6 +725,9 @@ namespace NanoFlags
                 return;
             }
             if (!new JsonValue.Num(1).Equals(p.Field("v")) || !new JsonValue.Str(_id).Equals(p.Field("id"))) return;
+            // The revocation sequence floor comes back before anything is verified with it (verified again against the roots: a
+            // tampered store cannot lower it, only delete it, like the rollback floor).
+            if (Verifier is Verifier rv && rv.Endorsing) rv.NoteRevocation(p.Field("revocation"));
             // The exact bytes that were signed.
             var raw = Signatures.RawMember(text, "bundle");
             var bundle = raw == null ? null : Bundle.Parse(raw);

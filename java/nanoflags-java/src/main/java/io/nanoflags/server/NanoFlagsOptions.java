@@ -28,15 +28,15 @@ public final class NanoFlagsOptions {
      * Embedded ROOT public keys (Ed25519) that vouch for bundle-signing keys (key endorsement, SDK bug 4;
      * {@code docs/design/key-endorsement.md}).
      *
-     * <p>THIS LIST IS EMPTY ON PURPOSE until the owner has generated the real primary and backup root keys offline and a
-     * release embeds them. While it is empty the endorsement check is OFF and the SDK behaves exactly as before: keys
-     * listed by {@code GET /v1/keys} are trusted. Once it holds at least one root the check is ON for the official edge:
+     * <p>The real primary and backup root public keys are embedded, so the endorsement check is ON for the official edge:
      * a fetched key is trusted only with a valid, current endorsement for exactly its (kid, public key), and only until a
      * root-signed revocation names its kid. Pinned ({@link VerifyOptions#publicKeys()}) and embedded
      * ({@link #OFFICIAL_SIGNING_KEYS}) keys never need an endorsement. A self-hosted edge with its own roots passes them
      * with {@link VerifyOptions.Builder#endorsementRoots(List)}.
      */
-    public static final List<RootKey> ROOT_PUBLIC_KEYS = Collections.emptyList();
+    public static final List<RootKey> ROOT_PUBLIC_KEYS = List.of(
+            new RootKey("primary", "2jtTNnUyjrrS52Q5vpwuGsehWMJivIm9cG0qjKlXDCU"),
+            new RootKey("backup", "3bsw7jg15wNm8tSxayC0vpqPlDkB3fc6lpKp4JUsjTo"));
 
     /** True when at least one root is embedded, i.e. the endorsement check is on by default for the official edge. */
     public static final boolean ROOT_KEYS_EMBEDDED = !ROOT_PUBLIC_KEYS.isEmpty();

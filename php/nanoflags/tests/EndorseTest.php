@@ -45,11 +45,13 @@ final class EndorseTest extends TestCase
         self::fail("no case $name");
     }
 
-    public function testEmbeddedRootsAreEmptyUntilTheOwnerGeneratesTheRealRoots(): void
+    public function testEmbeddedRootsAreTheRealPrimaryAndBackupRoots(): void
     {
-        // If this fails because roots were embedded: that is the intended change (a joint release with the other SDKs).
-        self::assertSame([], Roots::PUBLIC_KEYS);
-        self::assertFalse(Roots::EMBEDDED);
+        self::assertSame([
+            ['id' => 'primary', 'x' => '2jtTNnUyjrrS52Q5vpwuGsehWMJivIm9cG0qjKlXDCU'],
+            ['id' => 'backup', 'x' => '3bsw7jg15wNm8tSxayC0vpqPlDkB3fc6lpKp4JUsjTo'],
+        ], Roots::PUBLIC_KEYS);
+        self::assertTrue(Roots::EMBEDDED);
     }
 
     public function testTheVectorFileIsTheCopyOfTheMonorepoFile(): void

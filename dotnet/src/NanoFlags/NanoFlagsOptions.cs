@@ -20,12 +20,14 @@ namespace NanoFlags
         public static IReadOnlyList<Jwk> OfficialSigningKeys { get; } = new[] { Jwk.Ed25519("wQu1EsaE-yTjqpUbibGyBrajy3IiRb7LyaiqeYRxG4U", "k1") };
 
         /// <summary>
-        /// The root public keys embedded in this SDK (key endorsement, docs/design/key-endorsement.md). EMPTY ON PURPOSE until the
-        /// owner has generated the real primary and backup roots offline and a release embeds them: while it is empty the
-        /// endorsement check is off and keys listed by <c>GET /v1/keys</c> are trusted as before. With at least one root the
-        /// check is on for the official edge. The same list as the JavaScript SDK (<c>packages/sdk/src/roots.ts</c>).
+        /// The root public keys embedded in this SDK (key endorsement, docs/design/key-endorsement.md). The real primary and backup
+        /// roots are embedded, so the endorsement check is on for the official edge (a fetched key needs a valid endorsement). The same list as the JavaScript SDK (<c>packages/sdk/src/roots.ts</c>).
         /// </summary>
-        public static IReadOnlyList<RootKey> RootPublicKeys { get; } = Array.Empty<RootKey>();
+        public static IReadOnlyList<RootKey> RootPublicKeys { get; } = new[]
+        {
+            new RootKey("primary", "2jtTNnUyjrrS52Q5vpwuGsehWMJivIm9cG0qjKlXDCU"),
+            new RootKey("backup", "3bsw7jg15wNm8tSxayC0vpqPlDkB3fc6lpKp4JUsjTo"),
+        };
 
         /// <summary>True when at least one root is embedded, that is, when the endorsement check is on by default for the official edge.</summary>
         public static bool RootKeysEmbedded => RootPublicKeys.Count > 0;

@@ -57,6 +57,8 @@ final class FakeEdge implements AutoCloseable {
     final Key key1 = new Key("t1");
     volatile Key signingKey = key1;
     final List<Key> published = new CopyOnWriteArrayList<>(List.of(key1));
+    /** A complete {@code /v1/keys} body (endorsements, revocation) that replaces the default {"keys":[...]} when set. */
+    volatile String keysBody;
     volatile String environmentId = "env-test-1";
 
     volatile long revision;
@@ -151,7 +153,7 @@ final class FakeEdge implements AutoCloseable {
                     keys.append("{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"x\":\"").append(k.jwk.x()).append("\",\"kid\":\"").append(k.kid)
                         .append("\",\"alg\":\"EdDSA\",\"use\":\"sig\",\"status\":\"active\"}");
                 }
-                return new MockResponse().setBody("{\"keys\":[" + keys + "]}");
+                return new MockResponse().setBody(keysBody != null ? keysBody : "{\"keys\":[" + keys + "]}");
             }
             case "/v1/bundle": {
                 bundleRequests.incrementAndGet();

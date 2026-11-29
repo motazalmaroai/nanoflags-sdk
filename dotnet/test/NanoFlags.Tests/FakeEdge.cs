@@ -81,6 +81,8 @@ namespace NanoFlags.Tests
         internal volatile string BundleText = "";
         internal volatile string Checksum = "";
         internal volatile bool Signed = true;
+        /// <summary>When set, the exact body of GET /v1/keys (key endorsement tests); null: the published keys.</summary>
+        internal volatile string? KeysBody;
         internal volatile bool TamperHttp;
         internal volatile int BundleStatus = 200;
         internal volatile bool StaleHeader;
@@ -204,6 +206,12 @@ namespace NanoFlags.Tests
                 case "/v1/keys":
                 {
                     Interlocked.Increment(ref KeysRequests);
+                    var forced = KeysBody;
+                    if (forced != null)
+                    {
+                        await ctx.Response.WriteAsync(forced).ConfigureAwait(false);
+                        return;
+                    }
                     var keys = string.Join(",", Published.Select(k => $"{{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"x\":\"{k.Jwk.X}\",\"kid\":\"{k.Kid}\",\"alg\":\"EdDSA\",\"use\":\"sig\"}}"));
                     await ctx.Response.WriteAsync("{\"keys\":[" + keys + "]}").ConfigureAwait(false);
                     return;

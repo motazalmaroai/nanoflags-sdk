@@ -277,6 +277,17 @@ namespace NanoFlags
 
         /// <summary>Refuse bundles that carry no signature. Null: true on the official edge, false elsewhere.</summary>
         public bool? Require { get; set; }
+
+        /// <summary>
+        /// Root public keys (Ed25519) that must endorse any signing key this client learns from <c>GET /v1/keys</c>
+        /// (key endorsement, docs/design/key-endorsement.md). Null: the roots embedded in this SDK
+        /// (<see cref="NanoFlagsOptions.RootPublicKeys"/>, none yet) on the official edge, and no check elsewhere. A non-empty
+        /// list turns the check on: a fetched key is trusted only when a current endorsement for exactly that (kid, public
+        /// key) verifies against one of these roots and the kid is not revoked. Keys in <see cref="PublicKeys"/> and
+        /// <see cref="NanoFlagsOptions.OfficialSigningKeys"/> need no endorsement. An empty, non-null list turns the check off.
+        /// Use it for a self-hosted edge whose keys you endorse with your own roots; never derive it from anything the edge sends.
+        /// </summary>
+        public IList<RootKey>? EndorsementRoots { get; set; }
     }
 
     /// <summary>Sampled evaluation telemetry and the periodic service report.</summary>

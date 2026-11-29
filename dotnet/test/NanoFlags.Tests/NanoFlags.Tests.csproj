@@ -13,6 +13,10 @@
     <PackageReference Include="BouncyCastle.Cryptography" Version="2.5.1" />
   </ItemGroup>
   <ItemGroup>
+    <!-- Cross-language vectors: a copy of packages/sdk/test/vectors/key-endorsement-v1.json of the NanoFlags repository (JS SDK). -->
+    <None Include="Vectors/key-endorsement-v1.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../../src/NanoFlags/NanoFlags.csproj" />
   </ItemGroup>
 </Project>

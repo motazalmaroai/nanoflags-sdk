@@ -181,9 +181,9 @@ class TestEndorsement < Minitest::Test
     assert_equal 3, c.revision
   end
 
-  def test_the_official_edge_with_no_embedded_roots_is_unchanged_and_with_the_option_checked
+  def test_the_official_edge_is_checked_with_the_embedded_roots_unless_the_option_gives_an_empty_list
     mk = ->(verify) { NanoFlags::Client.new("nf_srv_test", base_url: NanoFlags::OFFICIAL_EDGE_URL, http: @edge, verify: verify, events: false, start: false) }
-    assert_equal false, mk.(nil).instance_variable_get(:@endorsing)
+    assert_equal true, mk.(nil).instance_variable_get(:@endorsing)
     assert_equal true, mk.({ endorsement_roots: @roots }).instance_variable_get(:@endorsing)
     assert_equal false, mk.({ endorsement_roots: [] }).instance_variable_get(:@endorsing)
   end

@@ -85,7 +85,7 @@ module NanoFlags
     #   true on with keys from the edge's /v1/keys; a Hash with :public_keys (JWKs), :require, :fetch_keys, :endorsement_roots
     #   (root public keys +{ "id" => ..., "x" => ... }+ that must endorse any key learned from /v1/keys, see
     #   docs/design/key-endorsement.md; default: the roots embedded in the SDK for the official edge, none otherwise; an empty
-    #   list, and today's release, mean the earlier behaviour: fetched keys are trusted)
+    #   list means the earlier behaviour: fetched keys are trusted)
     # @param on_change [#call, nil] called with an {UpdateEvent} whenever a new configuration is adopted
     # @param on_error [#call, nil] called with an {Error} for background failures
     # @param logger [Logger, nil] debug output of the background activity

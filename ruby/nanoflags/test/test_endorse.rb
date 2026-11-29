@@ -19,10 +19,12 @@ class TestEndorse < Minitest::Test
   def roots(ids) = E.import_roots(ids.map { |i| { "id" => i, "x" => V["roots"][i] } })
   def kase(kind, name) = V[kind].find { |c| c["name"] == name }
 
-  def test_embedded_roots_are_empty_until_the_owner_generates_the_real_roots
-    # If this fails because roots were embedded: that is the intended change (a joint release with the other SDKs).
-    assert_equal [], NanoFlags::ROOT_PUBLIC_KEYS
-    assert_equal false, NanoFlags::ROOT_KEYS_EMBEDDED
+  def test_embedded_roots_are_the_real_primary_and_backup_roots
+    assert_equal [
+      { "id" => "primary", "x" => "2jtTNnUyjrrS52Q5vpwuGsehWMJivIm9cG0qjKlXDCU" },
+      { "id" => "backup", "x" => "3bsw7jg15wNm8tSxayC0vpqPlDkB3fc6lpKp4JUsjTo" }
+    ], NanoFlags::ROOT_PUBLIC_KEYS
+    assert_equal true, NanoFlags::ROOT_KEYS_EMBEDDED
   end
 
   def test_vector_file_is_the_copy_of_the_monorepo_file

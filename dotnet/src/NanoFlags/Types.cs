@@ -281,7 +281,7 @@ namespace NanoFlags
         /// <summary>
         /// Root public keys (Ed25519) that must endorse any signing key this client learns from <c>GET /v1/keys</c>
         /// (key endorsement, docs/design/key-endorsement.md). Null: the roots embedded in this SDK
-        /// (<see cref="NanoFlagsOptions.RootPublicKeys"/>, none yet) on the official edge, and no check elsewhere. A non-empty
+        /// (<see cref="NanoFlagsOptions.RootPublicKeys"/>) on the official edge, and no check elsewhere. A non-empty
         /// list turns the check on: a fetched key is trusted only when a current endorsement for exactly that (kid, public
         /// key) verifies against one of these roots and the kid is not revoked. Keys in <see cref="PublicKeys"/> and
         /// <see cref="NanoFlagsOptions.OfficialSigningKeys"/> need no endorsement. An empty, non-null list turns the check off.

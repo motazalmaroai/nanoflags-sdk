@@ -266,13 +266,13 @@ final class EndorsementTest extends TestCase
         self::assertSame([3, []], [$c->revision(), $this->codes()]);
     }
 
-    public function testTheOfficialEdgeWithNoEmbeddedRootsIsUnchangedAndWithTheOptionChecked(): void
+    public function testTheOfficialEdgeIsCheckedWithTheEmbeddedRootsUnlessTheOptionGivesAnEmptyList(): void
     {
         $flag = static function (Client $c): bool {
             return (new \ReflectionProperty(Client::class, 'endorsing'))->getValue($c);
         };
         $mk = fn (?array $verify) => new Client(sdkKey: 'nf_srv_test', baseUrl: Keys::OFFICIAL_EDGE_URL, http: $this->edge, events: false, verify: $verify, offline: true);
-        self::assertFalse($flag($mk(null)));
+        self::assertTrue($flag($mk(null)));
         self::assertTrue($flag($mk(['endorsementRoots' => $this->roots])));
         self::assertFalse($flag($mk(['endorsementRoots' => []])));
     }

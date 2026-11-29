@@ -214,10 +214,10 @@ class EndorseVectorsTest {
     }
 
     @Test
-    void theEmbeddedRootListIsEmptyUntilTheOwnerGeneratesTheRoots() {
-        // If this fails because roots were embedded: that is the intended change. Update this test, and make sure the
-        // primary AND the backup root are both present and that the edge serves endorsements (RUNBOOK, "Root keys").
-        assertEquals(List.of(), NanoFlagsOptions.ROOT_PUBLIC_KEYS);
-        assertEquals(false, NanoFlagsOptions.ROOT_KEYS_EMBEDDED);
+    void theEmbeddedRootsAreTheRealPrimaryAndBackupRoots() {
+        assertEquals(List.of(
+                new RootKey("primary", "2jtTNnUyjrrS52Q5vpwuGsehWMJivIm9cG0qjKlXDCU"),
+                new RootKey("backup", "3bsw7jg15wNm8tSxayC0vpqPlDkB3fc6lpKp4JUsjTo")), NanoFlagsOptions.ROOT_PUBLIC_KEYS);
+        assertEquals(true, NanoFlagsOptions.ROOT_KEYS_EMBEDDED);
     }
 }

@@ -55,12 +55,12 @@ namespace NanoFlags.Tests
         private static IReadOnlyList<JsonValue> Items(JsonValue v) => ((JsonValue.Arr)v).Items;
 
         [Fact]
-        public void TheEmbeddedRootsAreEmptyUntilTheOwnersRootsExist()
+        public void TheEmbeddedRootsAreTheRealPrimaryAndBackupRoots()
         {
-            // If this fails because roots were embedded: that is the intended change. Update this test, and make sure the release
-            // step that fills packages/sdk/src/roots.ts did the same here and the edge serves endorsements.
-            Assert.Empty(NanoFlagsOptions.RootPublicKeys);
-            Assert.False(NanoFlagsOptions.RootKeysEmbedded);
+            Assert.Collection(NanoFlagsOptions.RootPublicKeys,
+                r => { Assert.Equal("primary", r.Id); Assert.Equal("2jtTNnUyjrrS52Q5vpwuGsehWMJivIm9cG0qjKlXDCU", r.X); },
+                r => { Assert.Equal("backup", r.Id); Assert.Equal("3bsw7jg15wNm8tSxayC0vpqPlDkB3fc6lpKp4JUsjTo", r.X); });
+            Assert.True(NanoFlagsOptions.RootKeysEmbedded);
         }
 
         [Fact]
@@ -457,7 +457,7 @@ namespace NanoFlags.Tests
         }
 
         [Fact]
-        public void TheOfficialEdgeIsCheckedOnlyWhenRootsAreConfigured()
+        public void TheOfficialEdgeIsCheckedWithTheEmbeddedRootsUnlessTheOptionGivesAnEmptyList()
         {
             var bad = new System.Net.Http.HttpClient(new System.Net.Http.HttpClientHandler { Proxy = new System.Net.WebProxy("http://127.0.0.1:9"), UseProxy = true });
             NanoFlagsClient Official(VerifyOptions? v)
@@ -466,7 +466,7 @@ namespace NanoFlags.Tests
                 _clients.Add(c);
                 return c;
             }
-            Assert.False(Official(null).Verifier!.Endorsing); // today's release state: no embedded roots
+            Assert.True(Official(null).Verifier!.Endorsing); // the embedded roots are on by default
             Assert.True(Official(new VerifyOptions { EndorsementRoots = Roots() }).Verifier!.Endorsing);
             Assert.False(Official(new VerifyOptions { EndorsementRoots = new List<RootKey>() }).Verifier!.Endorsing);
         }

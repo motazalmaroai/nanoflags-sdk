@@ -222,7 +222,7 @@ listener or logger, errors are only visible through `lastError()`.
   production keys (`Keys::OFFICIAL_SIGNING_KEYS`) and unsigned bundles are refused; a bundle naming an unknown
   `kid` (key rotation) loads `GET /v1/keys` once (at most once a minute, shared through the cache). For a
   self-hosted edge pass `verify: ['publicKeys' => [$jwk], 'require' => true]` (or `verify: true` to use the edge's
-  `/v1/keys`); `verify: false` turns it off. Once a bundle of one environment was accepted, bundles signed for
+  `/v1/keys`); `verify: false` turns it off. `verify: ['endorsementRoots' => [['id' => 'primary', 'x' => '<base64url>']]]` makes keys learned from `/v1/keys` valid only with a root-signed endorsement (for a self-hosted edge with its own roots); the SDK embeds no roots yet, so by default nothing changes. Once a bundle of one environment was accepted, bundles signed for
   another environment are refused. The raw signed bytes are hashed exactly as served, never a re-serialisation.
   Without ext-sodium or paragonie/sodium_compat, verified mode refuses every bundle (a `config` error says so).
 - **Served stale.** When the edge itself serves its last-known-good copy (`X-NanoFlags-Stale`), the client never

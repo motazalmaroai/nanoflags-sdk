@@ -11,7 +11,8 @@ class FakeEdge
   ENV_ID = "11111111-2222-3333-4444-555555555555"
   BASE = "https://flags.test"
 
-  attr_accessor :signed, :tamper, :stale, :down, :status_override, :env_id, :kid, :live, :live_accept
+  # keys_body: a Hash that replaces the /v1/keys answer (endorsement tests); nil = this edge's one key, no endorsements.
+  attr_accessor :keys_body, :signed, :tamper, :stale, :down, :status_override, :env_id, :kid, :live, :live_accept
   attr_reader :jwk, :requests, :events, :text, :revision, :checksum, :stream_opens, :sessions, :ws_connects, :sockets
 
   def initialize
@@ -48,6 +49,11 @@ class FakeEdge
       ] }
     }
     { "schema" => 1, "engine" => 1, "project" => "p", "environment" => "test", "revision" => revision, "flags" => flags, "segments" => {} }.merge(extra.transform_keys(&:to_s))
+  end
+
+  # Signs the current bundle with another key (an attacker's) under this edge's kid.
+  def sign_with!(key)
+    @lock.synchronize { @signature = sign(@text, @revision, @checksum, key) }
   end
 
   def b64url(bytes) = [bytes].pack("m0").tr("+/", "-_").delete("=")
@@ -106,7 +112,7 @@ class FakeEdge
     path = URI(url).path
     @requests << { method: method, path: path, headers: headers }
     raise Errno::ECONNREFUSED, "connection refused" if @down
-    return Resp.new(200, {}, JSON.generate({ "keys" => [@jwk.merge("alg" => "EdDSA")] })) if path == "/v1/keys"
+    return Resp.new(200, {}, JSON.generate(@keys_body || { "keys" => [@jwk.merge("alg" => "EdDSA")] })) if path == "/v1/keys"
     return Resp.new(@status_override, {}, '{"error":{"code":"x","message":"x"}}') if @status_override
 
     if path == "/v1/session"

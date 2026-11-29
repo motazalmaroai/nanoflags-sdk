@@ -21,6 +21,7 @@ use NanoFlags\Store\ApcuStore;
 use NanoFlags\Store\FileStore;
 use NanoFlags\Store\Psr16Store;
 use NanoFlags\Store\Store;
+use NanoFlags\Verify\Endorsement;
 use NanoFlags\Verify\Signature;
 use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\RequestFactoryInterface;
@@ -66,6 +67,8 @@ final class Client
     private const MAX_BATCH = 50;
     private const MAX_EVENT_VALUE_CHARS = 1024;
     private const KEYS_REFETCH = 60.0;
+    /** With endorsement checking on, /v1/keys is reloaded at most this often (seconds) while keys are in use, to learn revocations. */
+    private const KEYS_REVALIDATE = 3600.0;
     private const MEMO_SIZE = 16;
     private const MAX_SESSIONS = 1000;
     private const SESSION_MISS_TTL = 15.0;
@@ -96,6 +99,19 @@ final class Client
     private float $keysFetchedAt = 0.0;
     /** @var array<string, array{keys: list<array{kid: ?string, key: string}>, at: float}> keys loaded from /v1/keys by this PHP process, by base URL (process memory only, never the shared cache) */
     private static array $processKeys = [];
+    /** @var array<string, array{sequence: int, kids: array<string, true>, doc: array<string, mixed>}> the highest verified revocation seen by this PHP process, by key scope (memory only) */
+    private static array $processRevocation = [];
+    /** Endorsement checking (SDK bug 4, docs/design/key-endorsement.md): the root keys, empty = check off. */
+    private bool $endorsing = false;
+    /** @var list<array{id: string, x: string}> */
+    private array $endorsementRoots = [];
+    /** @var list<array{kid: ?string, key: string}>|null */
+    private ?array $rootKeys = null;
+    /** Key scope of the process-wide key / revocation memory: the base URL, plus the roots when the check is on. */
+    private string $keyScope = '';
+    private float $keysRevalidateAt = 0.0;
+    /** @var array{sequence: int, kids: array<string, true>, doc: array<string, mixed>}|null the highest verified revocation statement */
+    private ?array $revocation = null;
     /**
      * Verification hardening: the newest revision this client has verified (signature checked against the embedded,
      * pinned or freshly fetched keys) and adopted. Anything older is refused, see {@see Client::fetch()}.
@@ -148,7 +164,7 @@ final class Client
      * @param float $retryInterval seconds before the edge is asked again after a failed request
      * @param array<string, mixed>|string|null $bootstrap a bundle (decoded array or JSON text) used until, or
      *        whenever, nothing better is available
-     * @param bool|array{publicKeys?: list<array<string, string>>, require?: bool, fetchKeys?: bool}|null $verify
+     * @param bool|array{publicKeys?: list<array<string, string>>, require?: bool, fetchKeys?: bool, endorsementRoots?: list<array{id: string, x: string}>}|null $verify
      *        signature verification: null (default) on for the hosted edge; false off; true on with keys from the
      *        edge's /v1/keys; an array to pin keys or require signatures
      * @param bool|array{sampleRate?: float, flushInterval?: float, reportInterval?: float, timeout?: float, redact?: callable}|null $events
@@ -250,6 +266,14 @@ final class Client
                 $this->verifier = ['base' => Signature::importKeys(Keys::OFFICIAL_SIGNING_KEYS), 'require' => $require, 'refetch' => true];
             }
         }
+        // ---- key endorsement: `verify['endorsementRoots']`, else the roots embedded in this SDK for the official edge, else none
+        // (= the earlier behaviour: fetched keys are trusted; also the case while the SDK embeds no roots).
+        $roots = is_array($verify) && isset($verify['endorsementRoots']) && is_array($verify['endorsementRoots'])
+            ? array_values($verify['endorsementRoots'])
+            : ($official ? Roots::PUBLIC_KEYS : []);
+        $this->endorsementRoots = $roots;
+        $this->endorsing = $roots !== [];
+        $this->keyScope = $this->endorsing ? $this->baseUrl . '|' . substr(hash('sha256', (string) json_encode($roots)), 0, 16) : $this->baseUrl;
         if ($this->verifier !== null && !Signature::available()) {
             $this->pendingErrors[] = new NanoFlagsException('Signature verification needs ext-sodium (or paragonie/sodium_compat); without it every signed bundle is refused. Install one, or pass verify: false for a self-hosted edge you trust.', NanoFlagsException::CONFIG);
         }
@@ -598,7 +622,15 @@ final class Client
             return null;
         }
         $e = json_decode($text, true);
-        return is_array($e) && ($e['v'] ?? null) === 1 && ($e['id'] ?? null) === $this->id ? $e : null;
+        if (!is_array($e) || ($e['v'] ?? null) !== 1 || ($e['id'] ?? null) !== $this->id) {
+            return null;
+        }
+        // The revocation sequence floor comes back before anything is verified with it (verified again against the roots: a
+        // tampered cache cannot lower it, only delete it, like the rollback floor).
+        if ($this->endorsing && isset($e['revocation'])) {
+            $this->noteRevocation($e['revocation'], false);
+        }
+        return $e;
     }
 
     /** @param array<string, mixed> $entry */
@@ -609,6 +641,9 @@ final class Client
         }
         $entry['v'] = 1;
         $entry['id'] = $this->id;
+        if ($this->revocation !== null) {
+            $entry['revocation'] = $this->revocation['doc'];
+        }
         try {
             $this->store->set($this->cacheKey('bundle'), (string) json_encode($entry, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE));
         } catch (\Throwable $e) {
@@ -1005,11 +1040,33 @@ final class Client
         $now = $this->now();
         // Keys fetched earlier by this process (memory only). The shared cache is never a source of signing keys: keys come from the
         // embedded set, the keys the caller pinned, or /v1/keys.
-        if ($this->keysFetchedAt === 0.0 && isset(self::$processKeys[$this->baseUrl])) {
-            $this->fetchedKeys = self::$processKeys[$this->baseUrl]['keys'];
-            $this->keysFetchedAt = self::$processKeys[$this->baseUrl]['at'];
+        if ($this->keysFetchedAt === 0.0 && isset(self::$processKeys[$this->keyScope])) {
+            $this->fetchedKeys = self::$processKeys[$this->keyScope]['keys'];
+            $this->keysFetchedAt = self::$processKeys[$this->keyScope]['at'];
         }
-        $known = [...$v['base'], ...$this->fetchedKeys];
+        if ($this->endorsing) {
+            // Never lower the revocation sequence another client of this process already saw.
+            $seen = self::$processRevocation[$this->keyScope] ?? null;
+            if ($seen !== null && ($this->revocation === null || $seen['sequence'] > $this->revocation['sequence'])) {
+                $this->revocation = $seen;
+            }
+            $revalidateAt = max($this->keysRevalidateAt, (float) (self::$processKeys[$this->keyScope]['revalidateAt'] ?? 0.0));
+            if ($this->fetchedKeys !== [] && $now - $this->keysFetchedAt > self::KEYS_REVALIDATE && $now - $revalidateAt > self::KEYS_REFETCH) {
+                // Learn newer revocations (PHP has no background thread: one request an hour pays for it); a failure keeps the
+                // keys held and is retried after a minute.
+                $this->keysRevalidateAt = $now;
+                self::$processKeys[$this->keyScope]['revalidateAt'] = $now;
+                try {
+                    $keys = $this->fetchKeyList();
+                    $this->fetchedKeys = $keys;
+                    $this->keysFetchedAt = $now;
+                    self::$processKeys[$this->keyScope] = ['keys' => $keys, 'at' => $now, 'revalidateAt' => $now];
+                } catch (\Throwable) {
+                    // kept
+                }
+            }
+        }
+        $known = [...$v['base'], ...$this->usableFetched()];
         if ($known !== []) {
             if ($kid === null) {
                 return $known;
@@ -1024,17 +1081,7 @@ final class Client
             return $known;
         }
         try {
-            // Public endpoint: the SDK key is deliberately not sent.
-            $res = $this->http->send('GET', $this->baseUrl . '/v1/keys', ['User-Agent' => 'nanoflags-php/' . self::SDK_VERSION], null, $this->timeout);
-            if ($res->status !== 200) {
-                throw new \RuntimeException(sprintf('signing keys request failed with HTTP %d', $res->status));
-            }
-            $body = json_decode($res->body, true);
-            $list = is_array($body) && is_array($body['keys'] ?? null) ? $body['keys'] : [];
-            $keys = Signature::importKeys($list);
-            if ($keys === []) {
-                throw new \RuntimeException('the edge returned no usable signing keys');
-            }
+            $keys = $this->fetchKeyList();
         } catch (\Throwable $e) {
             // With the embedded keys a failed reload counts as this minute's reload, so a bad key id cannot make
             // every request ask for keys.
@@ -1042,13 +1089,107 @@ final class Client
                 throw $e;
             }
             $this->keysFetchedAt = $now;
-            self::$processKeys[$this->baseUrl] = ['keys' => $this->fetchedKeys, 'at' => $now];
+            self::$processKeys[$this->keyScope] = ['keys' => $this->fetchedKeys, 'at' => $now];
             return $known;
         }
         $this->fetchedKeys = $keys;
         $this->keysFetchedAt = $now;
-        self::$processKeys[$this->baseUrl] = ['keys' => $keys, 'at' => $now];
-        return [...$v['base'], ...$keys];
+        self::$processKeys[$this->keyScope] = ['keys' => $keys, 'at' => $now];
+        return [...$v['base'], ...$this->usableFetched()];
+    }
+
+    /**
+     * GET /v1/keys. With endorsement checking nothing in "keys" is trusted on its own: only (kid, public key) pairs a root has
+     * endorsed, and only until revoked.
+     *
+     * @return list<array{kid: ?string, key: string}>
+     */
+    private function fetchKeyList(): array
+    {
+        // Public endpoint: the SDK key is deliberately not sent.
+        $res = $this->http->send('GET', $this->baseUrl . '/v1/keys', ['User-Agent' => 'nanoflags-php/' . self::SDK_VERSION], null, $this->timeout);
+        if ($res->status !== 200) {
+            throw new \RuntimeException(sprintf('signing keys request failed with HTTP %d', $res->status));
+        }
+        $body = json_decode($res->body, true);
+        if ($this->endorsing) {
+            $this->noteRevocation(is_array($body) ? ($body['revocation'] ?? null) : null, true);
+            $docs = is_array($body) && is_array($body['endorsements'] ?? null) ? $body['endorsements'] : [];
+            $trusted = Endorsement::endorsedKeys($docs, $this->rootKeys());
+            if ($trusted === []) {
+                throw new \RuntimeException('the edge returned no endorsed signing keys');
+            }
+            return $trusted;
+        }
+        $list = is_array($body) && is_array($body['keys'] ?? null) ? $body['keys'] : [];
+        $keys = Signature::importKeys($list);
+        if ($keys === []) {
+            throw new \RuntimeException('the edge returned no usable signing keys');
+        }
+        return $keys;
+    }
+
+    /** @return list<array{kid: ?string, key: string}> */
+    private function rootKeys(): array
+    {
+        return $this->rootKeys ??= Endorsement::importRoots($this->endorsementRoots);
+    }
+
+    /**
+     * Takes a revocation statement into account when a root signed it and it is not older than the one already held.
+     */
+    private function noteRevocation(mixed $doc, bool $save): void
+    {
+        if ($doc === null) {
+            return;
+        }
+        try {
+            $r = Endorsement::verifyRevocation($doc, $this->rootKeys());
+            if ($r === null || ($this->revocation !== null && $r['sequence'] < $this->revocation['sequence'])) {
+                return; // unsigned, malformed, or a replay of an older list
+            }
+            $before = $this->revocation;
+            $this->revocation = Endorsement::applyRevocation($before, $r, Endorsement::revocationDoc($r));
+            $seen = self::$processRevocation[$this->keyScope] ?? null;
+            if ($seen === null || $this->revocation['sequence'] >= $seen['sequence']) {
+                self::$processRevocation[$this->keyScope] = $this->revocation;
+            }
+            if ($save && $this->revocation !== $before && $this->store !== null) {
+                $entry = $this->readEntry();
+                if ($entry !== null) {
+                    $this->writeEntry($entry); // adds the statement next to the persisted bundle
+                }
+            }
+        } catch (\Throwable) {
+            // an unusable statement is ignored
+        }
+    }
+
+    /**
+     * The fetched keys that may be used now: without endorsement checking all of them; with it, those with an endorsement
+     * window that holds now, and whose kid is not revoked.
+     *
+     * @return list<array{kid: ?string, key: string}>
+     */
+    private function usableFetched(): array
+    {
+        if (!$this->endorsing) {
+            return $this->fetchedKeys;
+        }
+        $now = $this->now();
+        $out = [];
+        foreach ($this->fetchedKeys as $k) {
+            if (!isset($k['windows']) || ($k['kid'] !== null && isset($this->revocation['kids'][$k['kid']]))) {
+                continue;
+            }
+            foreach ($k['windows'] as $w) {
+                if (Endorsement::inWindow($w['notBefore'], $w['notAfter'], $now)) {
+                    $out[] = $k;
+                    break;
+                }
+            }
+        }
+        return $out;
     }
 
     private function engineError(JsObject $b): NanoFlagsException

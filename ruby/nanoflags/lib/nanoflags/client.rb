@@ -35,6 +35,8 @@ module NanoFlags
     MAX_BATCH = 50
     MAX_EVENT_VALUE_CHARS = 1024
     KEYS_REFETCH = 60.0
+    # With endorsement checking on, /v1/keys is reloaded in the background this often while keys are in use (to learn revocations).
+    KEYS_REVALIDATE = 3600.0
     # Right after a revision arrived over the live socket the HTTP path may still answer the previous one for a moment (and
     # vice versa): within this window an older answer from the other transport is dropped silently.
     ROLLBACK_GRACE = 120.0
@@ -80,7 +82,10 @@ module NanoFlags
     # @param events [Hash, false, nil] telemetry: false disables it; a Hash with :sample_rate (0.1), :flush_interval
     #   (10 s), :report_interval (60 s), :redact (a callable receiving the context Hash)
     # @param verify [Hash, Boolean, nil] signature verification: nil (default) on for the hosted edge; false off;
-    #   true on with keys from the edge's /v1/keys; a Hash with :public_keys (JWKs), :require, :fetch_keys
+    #   true on with keys from the edge's /v1/keys; a Hash with :public_keys (JWKs), :require, :fetch_keys, :endorsement_roots
+    #   (root public keys +{ "id" => ..., "x" => ... }+ that must endorse any key learned from /v1/keys, see
+    #   docs/design/key-endorsement.md; default: the roots embedded in the SDK for the official edge, none otherwise; an empty
+    #   list, and today's release, mean the earlier behaviour: fetched keys are trusted)
     # @param on_change [#call, nil] called with an {UpdateEvent} whenever a new configuration is adopted
     # @param on_error [#call, nil] called with an {Error} for background failures
     # @param logger [Logger, nil] debug output of the background activity
@@ -116,8 +121,11 @@ module NanoFlags
       @redact = ev[:redact]
 
       setup_verifier(verify)
+      setup_endorsement(verify)
       @fetched_keys = []
       @keys_fetched_at = nil
+      @keys_revalidate_at = nil
+      @revocation = nil
 
       @listeners = { change: [], error: [], status: [] }
       @listeners[:change] << on_change if on_change
@@ -544,6 +552,69 @@ module NanoFlags
         end
     end
 
+    # Endorsement checking (SDK bug 4, docs/design/key-endorsement.md): with at least one root, a key learned from /v1/keys is
+    # trusted only through a root-signed endorsement. Roots: +verify[:endorsement_roots]+, else the roots embedded in this SDK for
+    # the official edge, else none (= the earlier behaviour; also the case while the SDK embeds no roots).
+    def setup_endorsement(verify)
+      given = verify.is_a?(Hash) ? verify.transform_keys(&:to_sym)[:endorsement_roots] : nil
+      @endorsement_roots = given.is_a?(Array) ? given : (@base_url == OFFICIAL_EDGE_URL ? ROOT_PUBLIC_KEYS : [])
+      @endorsing = !@endorsement_roots.empty?
+      @root_keys = nil
+    end
+
+    def root_keys = (@root_keys ||= Endorsement.import_roots(@endorsement_roots))
+
+    # A fetched key is usable when it is not endorsement-checked (checking off), or an endorsement window holds now and its kid
+    # is not revoked.
+    def usable_key?(key)
+      return !@endorsing unless @endorsing && key.respond_to?(:windows) && !key.windows.empty?
+
+      held = @revocation
+      return false if key.kid && held && held.kids.include?(key.kid)
+
+      now = Time.now.to_i
+      key.windows.any? { |w| Endorsement.in_window?(w, now) }
+    end
+
+    # Takes a revocation statement into account when a root signed it and it is not older than the one already held.
+    def note_revocation(doc, save)
+      return if doc.nil?
+
+      r = Endorsement.verify_revocation(doc, root_keys)
+      changed = false
+      @mutex.synchronize do
+        held = @revocation
+        return if r.nil? || (held && r.sequence < held.sequence) # unsigned, malformed, or a replay of an older list
+
+        @revocation = Endorsement.apply_revocation(held, r, Endorsement.revocation_doc(r))
+        changed = !@revocation.equal?(held)
+      end
+      persist if save && changed
+    rescue StandardError
+      nil # an unusable statement is ignored
+    end
+
+    # GET /v1/keys. With endorsement checking, nothing in "keys" is trusted on its own: only (kid, public key) pairs a root has
+    # endorsed, and only until revoked.
+    def fetch_keys
+      # Public endpoint: the SDK key is deliberately not sent.
+      res = @http.call("GET", "#{@base_url}/v1/keys", { "User-Agent" => "nanoflags-ruby/#{VERSION}" }, nil, @request_timeout)
+      raise Error.new("Signing keys request failed with HTTP #{res.status}.", :signature, res.status) unless res.status == 200
+
+      parsed = JSON.parse(res.body)
+      if @endorsing
+        note_revocation(parsed.is_a?(Hash) ? parsed["revocation"] : nil, true)
+        trusted = Endorsement.endorsed_keys(parsed.is_a?(Hash) && parsed["endorsements"].is_a?(Array) ? parsed["endorsements"] : [], root_keys)
+        raise Error.new("The edge returned no endorsed signing keys.", :signature) if trusted.empty?
+
+        return trusted
+      end
+      keys = Signature.import_keys(parsed.is_a?(Hash) && parsed["keys"].is_a?(Array) ? parsed["keys"] : [])
+      raise Error.new("The edge returned no usable signing keys.", :signature) if keys.empty?
+
+      keys
+    end
+
     def adopt_bootstrap(bootstrap)
       b = bootstrap.is_a?(String) ? Engine::Json.parse(bootstrap) : Engine::Js.from_ruby(bootstrap)
       if !Engine.bundle?(b)
@@ -832,27 +903,35 @@ module NanoFlags
       return v[:base] unless v[:refetch]
 
       @keys_mutex.synchronize do
-        known = v[:base] + @fetched_keys
+        if @endorsing && !@fetched_keys.empty? && monotonic - @keys_fetched_at > KEYS_REVALIDATE &&
+           (@keys_revalidate_at.nil? || monotonic - @keys_revalidate_at > KEYS_REFETCH)
+          # Learn newer revocations without making this verification wait for the network; a failure is retried after a minute.
+          @keys_revalidate_at = monotonic
+          spawn("nanoflags-keys") { revalidate_keys }
+        end
+        known = v[:base] + @fetched_keys.select { |k| usable_key?(k) }
         return known if !known.empty? && (kid.nil? || known.any? { |k| k.kid == kid })
         return known if @keys_fetched_at && monotonic - @keys_fetched_at < KEYS_REFETCH
 
         begin
-          # Public endpoint: the SDK key is deliberately not sent.
-          res = @http.call("GET", "#{@base_url}/v1/keys", { "User-Agent" => "nanoflags-ruby/#{VERSION}" }, nil, @request_timeout)
-          raise Error.new("Signing keys request failed with HTTP #{res.status}.", :signature, res.status) unless res.status == 200
-
-          parsed = JSON.parse(res.body)
-          keys = Signature.import_keys(parsed.is_a?(Hash) && parsed["keys"].is_a?(Array) ? parsed["keys"] : [])
-          raise Error.new("The edge returned no usable signing keys.", :signature) if keys.empty?
-
-          @fetched_keys = keys
+          @fetched_keys = fetch_keys
         rescue StandardError
           raise if v[:base].empty?
         ensure
           @keys_fetched_at = monotonic
         end
-        v[:base] + @fetched_keys
+        v[:base] + @fetched_keys.select { |k| usable_key?(k) }
       end
+    end
+
+    def revalidate_keys
+      keys = fetch_keys
+      @keys_mutex.synchronize do
+        @fetched_keys = keys
+        @keys_fetched_at = monotonic
+      end
+    rescue StandardError
+      nil
     end
 
     # ------------------------------------------------------------------ persistence
@@ -866,6 +945,7 @@ module NanoFlags
           p["sig"] = @sig.to_h
           p["raw"] = @raw if @raw
         end
+        p["revocation"] = @revocation.doc if @revocation
         p
       end
       # "bundle" is JSON text inside the document, so the persisted bytes survive any re-encoding by the store.
@@ -890,6 +970,9 @@ module NanoFlags
       return if text.nil? || text.empty? || @closed
 
       p = JSON.parse(text)
+      # The revocation sequence floor comes back before anything is verified with it (re-verified against the roots: a
+      # tampered store cannot lower it, only delete it, like the rollback floor).
+      note_revocation(p["revocation"], false) if @endorsing && p.is_a?(Hash) && p["v"] == 1 && p["id"] == @id
       return unless p.is_a?(Hash) && p["v"] == 1 && p["id"] == @id && p["bundle"].is_a?(String)
 
       restored = Engine::Json.parse(p["bundle"])

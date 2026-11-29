@@ -668,12 +668,21 @@ public final class NanoFlagsClient implements AutoCloseable {
         doc.append(",\"savedAt\":").append(new JsonValue.Str(isoNow()).toJson());
         doc.append(",\"bundle\":").append(raw);
         if (s.sig != null) doc.append(",\"sig\":").append(s.sig.toJson().toJson());
+        // The newest verified key revocation (endorsement checking on), verified again when restored.
+        JsonValue revocation = verifier == null ? null : verifier.persistedRevocation();
+        if (revocation != null) doc.append(",\"revocation\":").append(revocation.toJson());
         doc.append('}');
         try {
             store.save(doc.toString().getBytes(StandardCharsets.UTF_8));
         } catch (IOException | RuntimeException e) {
             emitError(new NanoFlagsException(ErrorCode.STORE, "Could not persist the bundle: " + e, 0, e));
         }
+    }
+
+    /** Writes the store again with the bundle in use (a newer key revocation was learned). */
+    void persistCurrent() {
+        Snapshot s = snap.get();
+        if (s != null) persist(s);
     }
 
     private void restore() {
@@ -695,6 +704,9 @@ public final class NanoFlagsClient implements AutoCloseable {
             return;
         }
         if (!new JsonValue.Num(1).equals(p.field("v")) || !new JsonValue.Str(id).equals(p.field("id"))) return;
+        // The revocation sequence floor comes back before anything is verified with it (verified again against the roots:
+        // a tampered store cannot lower it, only delete it, like the rollback floor).
+        if (verifier != null) verifier.noteRevocation(p.field("revocation"), false);
         // The exact bytes that were signed.
         String raw = Signatures.rawMember(text, "bundle");
         Bundle bundle = raw == null ? null : Bundle.parse(raw);

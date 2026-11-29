@@ -9,14 +9,19 @@ public final class VerifyOptions {
     final List<Jwk> publicKeys;
     final boolean fetchKeys;
     final Boolean require;
+    final List<RootKey> endorsementRoots;
 
     private VerifyOptions(Builder b) {
         this.publicKeys = Collections.unmodifiableList(new ArrayList<>(b.publicKeys));
         this.fetchKeys = b.fetchKeys;
         this.require = b.require;
+        this.endorsementRoots = b.endorsementRoots == null ? null : Collections.unmodifiableList(new ArrayList<>(b.endorsementRoots));
     }
 
     public static Builder builder() { return new Builder(); }
+
+    /** The configured endorsement roots, or {@code null} when none were set (see {@link Builder#endorsementRoots(List)}). */
+    public List<RootKey> endorsementRoots() { return endorsementRoots; }
 
     public List<Jwk> publicKeys() { return publicKeys; }
 
@@ -29,6 +34,7 @@ public final class VerifyOptions {
         private final List<Jwk> publicKeys = new ArrayList<>();
         private boolean fetchKeys;
         private Boolean require;
+        private List<RootKey> endorsementRoots;
 
         private Builder() {}
 
@@ -57,6 +63,21 @@ public final class VerifyOptions {
         /** Refuse bundles that carry no signature. Default: true on the official edge, false elsewhere. */
         public Builder require(boolean require) {
             this.require = require;
+            return this;
+        }
+
+        /**
+         * Root public keys (Ed25519) that must endorse any signing key the SDK learns from {@code GET /v1/keys}
+         * ({@code docs/design/key-endorsement.md}). Not set: the roots embedded in the SDK
+         * ({@link NanoFlagsOptions#ROOT_PUBLIC_KEYS}) on the official edge, none elsewhere. With at least one root a
+         * fetched key is trusted only if an endorsement for exactly that (kid, public key) verifies against a root and is
+         * currently valid, and the kid is not revoked by a verified revocation; keys in {@link #publicKeys(List)} and the
+         * embedded production keys need no endorsement. An empty list (also the default while the SDK embeds no roots)
+         * keeps the earlier behaviour: fetched keys are trusted. Use it for a self-hosted edge whose keys you endorse with
+         * your own roots; never derive it from anything the edge sends.
+         */
+        public Builder endorsementRoots(List<RootKey> roots) {
+            this.endorsementRoots = new ArrayList<>(roots);
             return this;
         }
 

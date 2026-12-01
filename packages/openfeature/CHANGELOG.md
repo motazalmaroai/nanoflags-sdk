@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.3 (2026-12-02)
+
+- Node 20 or newer is required (`engines.node` is now `>=20`), matching `@nanoflags/sdk`.
+- The peer range on `@nanoflags/sdk` (`^0.8.0 || ^0.9.0`) includes `@nanoflags/sdk` 0.9.1; no code change.
+
 ## 0.2.2 (2026-11-29)
 
 Peer range only, no code change: `@nanoflags/sdk` is now `^0.8.0 || ^0.9.0` (was `^0.8.0`, which excludes 0.9.0), so an

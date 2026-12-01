@@ -30,7 +30,7 @@ export { headText, leafHash, onlyTurnsFlagsOff, parseLeaf, verifyConsistency, ve
 export { OFFICIAL_EDGE_URL, OFFICIAL_SIGNING_KEYS } from "./keys.js";
 export { ROOT_KEYS_EMBEDDED, ROOT_PUBLIC_KEYS, type RootKey } from "./roots.js";
 
-export const SDK_VERSION = "0.9.0";
+export const SDK_VERSION = "0.9.1";
 
 /** Newest bundle format (`bundle.engine`) this SDK can evaluate. Newer bundles are refused; the previous one stays in use. */
 export const SUPPORTED_ENGINE_VERSION = ENGINE_VERSION;
@@ -936,50 +936,72 @@ export function createClient(options: ClientOptions): NanoFlagsClient {
     }
   }
 
+  /** The abort controller of each response `request()` returned, so that reading its body can be cut off too. */
+  const responseAborts = new WeakMap<Response, AbortController>();
+  /**
+   * `p`, or a `TIMEOUT` error after REQUEST_TIMEOUT_MS. `abort` is called on expiry, but the deadline does not depend on
+   * it: a `fetch` implementation (or a body) that ignores the abort signal cannot keep the caller waiting.
+   */
+  function withDeadline<T>(p: Promise<T>, abort: () => void): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const t = unref(
+        setTimeout(() => {
+          try {
+            abort();
+          } catch {
+            /* nothing to abort */
+          }
+          reject(new NanoFlagsError(`Could not reach the NanoFlags edge: no answer within ${REQUEST_TIMEOUT_MS / 1000} seconds.`, "network", undefined, "TIMEOUT"));
+        }, REQUEST_TIMEOUT_MS),
+      );
+      p.then(
+        (v) => {
+          clearTimeout(t);
+          resolve(v);
+        },
+        (e: unknown) => {
+          clearTimeout(t);
+          reject(e);
+        },
+      );
+    });
+  }
+  /** Reads the body of a response from `request()` under the same time limit as the request itself. */
+  function readBody<T>(res: Response, read: () => Promise<T>): Promise<T> {
+    return withDeadline(read(), () => responseAborts.get(res)?.abort());
+  }
+
   async function request(path: string, init: RequestInit): Promise<Response> {
     if (!doFetch) throw new NanoFlagsError("No fetch implementation available.", "config");
     const ac = new AbortController();
-    let timedOut = false;
-    const t = unref(
-      setTimeout(() => {
-        timedOut = true;
-        ac.abort();
-      }, REQUEST_TIMEOUT_MS),
+    const res = await withDeadline(
+      Promise.resolve(doFetch(`${baseUrl}${path}`, { ...init, signal: ac.signal, headers: { Authorization: `Bearer ${sdkKey}`, ...(init.headers as Record<string, string> | undefined) } })),
+      () => ac.abort(),
     );
-    try {
-      return await doFetch(`${baseUrl}${path}`, { ...init, signal: ac.signal, headers: { Authorization: `Bearer ${sdkKey}`, ...(init.headers as Record<string, string> | undefined) } });
-    } catch (e) {
-      if (timedOut) throw new NanoFlagsError(`Could not reach the NanoFlags edge: no answer within ${REQUEST_TIMEOUT_MS / 1000} seconds.`, "network", undefined, "TIMEOUT");
-      throw e;
-    } finally {
-      clearTimeout(t);
-    }
+    responseAborts.set(res, ac);
+    return res;
   }
 
   // ---- signature verification
   async function fetchKeys(): Promise<ImportedKey[]> {
     if (!doFetch) throw new NanoFlagsError("No fetch implementation available.", "config");
     const ac = new AbortController();
-    const t = unref(setTimeout(() => ac.abort(), REQUEST_TIMEOUT_MS));
-    try {
-      // Public endpoint: the SDK key is deliberately not sent.
-      const res = await doFetch(`${baseUrl}/v1/keys`, { method: "GET", signal: ac.signal });
-      if (!res.ok) throw new NanoFlagsError(`Signing keys request failed with HTTP ${res.status}.`, "signature", res.status);
-      const body = (await res.json()) as { keys?: unknown; endorsements?: unknown; revocation?: unknown } | null;
-      if (endorsing) {
-        // Nothing in `keys` is trusted on its own: only (kid, public key) pairs a root has endorsed, and only until revoked.
-        await noteRevocation(body?.revocation, true);
-        const roots = await loadRoots();
-        const trusted = await endorsedKeys(Array.isArray(body?.endorsements) ? body.endorsements : [], roots, cryptoImpl);
-        if (trusted.length === 0) throw new NanoFlagsError("The edge returned no endorsed signing keys.", "signature");
-        return trusted;
-      }
-      const keys = await importPublicKeys(Array.isArray(body?.keys) ? body.keys : [], cryptoImpl);
-      if (keys.length === 0) throw new NanoFlagsError("The edge returned no usable signing keys.", "signature");
-      return keys;
-    } finally {
-      clearTimeout(t);
+    const abort = () => ac.abort();
+    // Public endpoint: the SDK key is deliberately not sent.
+    const res = await withDeadline(Promise.resolve(doFetch(`${baseUrl}/v1/keys`, { method: "GET", signal: ac.signal })), abort);
+    if (!res.ok) throw new NanoFlagsError(`Signing keys request failed with HTTP ${res.status}.`, "signature", res.status);
+    const body = (await withDeadline(res.json(), abort)) as { keys?: unknown; endorsements?: unknown; revocation?: unknown } | null;
+    if (endorsing) {
+      // Nothing in `keys` is trusted on its own: only (kid, public key) pairs a root has endorsed, and only until revoked.
+      await noteRevocation(body?.revocation, true);
+      const roots = await loadRoots();
+      const trusted = await endorsedKeys(Array.isArray(body?.endorsements) ? body.endorsements : [], roots, cryptoImpl);
+      if (trusted.length === 0) throw new NanoFlagsError("The edge returned no endorsed signing keys.", "signature");
+      return trusted;
     }
+    const keys = await importPublicKeys(Array.isArray(body?.keys) ? body.keys : [], cryptoImpl);
+    if (keys.length === 0) throw new NanoFlagsError("The edge returned no usable signing keys.", "signature");
+    return keys;
   }
 
   function loadRoots(): Promise<ImportedKey[]> {
@@ -1126,7 +1148,7 @@ export function createClient(options: ClientOptions): NanoFlagsClient {
           continue;
         }
         if (!res.ok) return null;
-        const v: unknown = await res.json();
+        const v: unknown = await readBody(res, () => res.json());
         return isLogEvidence(v) ? v : null;
       } catch {
         return null;
@@ -1181,7 +1203,7 @@ export function createClient(options: ClientOptions): NanoFlagsClient {
         let proof: unknown = null;
         try {
           const res = await request(`/v1/log/consistency?first=${a.size}&second=${b.size}`, { method: "GET" });
-          if (res.ok) proof = ((await res.json()) as { proof?: unknown }).proof;
+          if (res.ok) proof = ((await readBody(res, () => res.json())) as { proof?: unknown }).proof;
           else void res.body?.cancel().catch(() => undefined);
         } catch {
           proof = null;
@@ -1221,7 +1243,7 @@ export function createClient(options: ClientOptions): NanoFlagsClient {
       }
       if (res.status === 401 || res.status === 403) throw new NanoFlagsError("The SDK key was rejected (unknown or revoked).", "unauthorized", res.status);
       if (!res.ok) throw new NanoFlagsError(`Bundle request failed with HTTP ${res.status}.`, "http", res.status);
-      const text = await res.text();
+      const text = await readBody(res, () => res.text());
       if (closed) return;
       const body = ((): { revision?: unknown; checksum?: string | null; bundle?: unknown } | null => {
         try {
@@ -2029,7 +2051,7 @@ export function createClient(options: ClientOptions): NanoFlagsClient {
       if (closed) return;
       if (res.status === 404) return dropShadow();
       if (!res.ok) return;
-      const text = await res.text();
+      const text = await readBody(res, () => res.text());
       const body = JSON.parse(text) as { sessionId?: unknown; checksum?: unknown } | null;
       // Already replaced by a newer session: the next bundle answer announces that one.
       if (!body || body.sessionId !== want.sessionId || body.checksum !== want.checksum) return;
@@ -2135,7 +2157,7 @@ export function createClient(options: ClientOptions): NanoFlagsClient {
       const res = await request("/v1/session", { method: "GET", cache: "no-store", headers: { "X-NanoFlags-Session": token, ...(serviceName ? { "X-NanoFlags-Service": serviceName } : {}) } });
       if (res.status === 404) return { state: null, failed: false };
       if (!res.ok) throw new NanoFlagsError(`Session request failed with HTTP ${res.status}.`, res.status === 401 || res.status === 403 ? "unauthorized" : "session", res.status);
-      const body = (await res.json()) as { id?: unknown; context?: unknown; expires_at?: unknown; bundle?: unknown } | null;
+      const body = (await readBody(res, () => res.json())) as { id?: unknown; context?: unknown; expires_at?: unknown; bundle?: unknown } | null;
       const expiresAtMs = typeof body?.expires_at === "string" ? Date.parse(body.expires_at) : NaN;
       if (!body || typeof body.id !== "string" || !isBundle(body.bundle) || !Number.isFinite(expiresAtMs)) throw new NanoFlagsError("The edge returned an invalid session.", "session");
       if (expiresAtMs <= Date.now()) return { state: null, failed: false };
@@ -2348,7 +2370,16 @@ export function createClient(options: ClientOptions): NanoFlagsClient {
   restoring = restore().finally(() => {
     restoreDone = true;
   });
-  void Promise.all([restoring, started ? sync() : Promise.resolve()]).then(() => {
+  // A persistence layer that never answers (e.g. a blocked IndexedDB) must not keep `ready()` pending: after the same
+  // time limit as a request, the first load counts as finished. A late answer from the store is still adopted.
+  const restoreGate = new Promise<void>((resolve) => {
+    const t = unref(setTimeout(resolve, REQUEST_TIMEOUT_MS));
+    void restoring!.finally(() => {
+      clearTimeout(t);
+      resolve();
+    });
+  });
+  void Promise.all([restoreGate, started ? sync() : Promise.resolve()]).then(() => {
     // Started in the background: the first attempt is the first network request after resume().
     if (started) markAttempted();
     resolveReady(); // even without a bundle: callers must not hang; they check `status` / `state`

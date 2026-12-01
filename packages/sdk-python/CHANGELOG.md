@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1 (2026-12-02)
+
+- A client created before `os.fork()` (gunicorn `--preload`, uwsgi, `multiprocessing` with fork) keeps updating in the child
+  process: its background work is restarted there, so the child keeps receiving new revisions.
+- `all_flags()` returns `{}` for a context that cannot be converted, like the other accessors return their fallback.
+
 ## 0.4.0 (2026-11-29)
 
 - Key endorsement: this release embeds the NanoFlags root public keys, so signing keys fetched from `/v1/keys` are trusted only

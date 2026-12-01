@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1 (2026-12-02)
+
+- `Close` returns promptly: it waits for a listener callback that is still running for at most two seconds.
+
 ## 0.5.0 (2026-11-29)
 
 - Key endorsement: this release embeds the NanoFlags root public keys, so signing keys fetched from `/v1/keys` are trusted only

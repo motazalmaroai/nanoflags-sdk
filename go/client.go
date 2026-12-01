@@ -21,7 +21,7 @@ import (
 )
 
 // SDKVersion is the version of this SDK, reported to the edge as "go/<version>".
-const SDKVersion = "0.5.0"
+const SDKVersion = "0.5.1"
 
 // SupportedEngineVersion is the newest bundle format (`bundle.engine`) this SDK evaluates.
 // Newer bundles are refused; the configuration in use stays.
@@ -255,7 +255,7 @@ func New(sdkKey string, opts ...Option) (*Client, error) {
 	if math.IsNaN(c.shadow.rate) {
 		c.shadow.rate = 0.1
 	}
-	c.listeners.init(ctx, &c.wg)
+	c.listeners.init(ctx)
 	var cfgErrs []error
 	c.verifier, cfgErrs = newVerifier(&cfg, c)
 	c.events = newEventQueue(c)
@@ -375,6 +375,12 @@ func (c *Client) Close() error {
 	c.sessions.clear()
 	c.markReady()
 	c.wg.Wait()
+	// Callbacks run on their own goroutine: wait for the one in progress, but never longer than a moment, so that a
+	// callback that does not return cannot make Close hang.
+	select {
+	case <-c.listeners.stopped:
+	case <-time.After(2 * time.Second):
+	}
 	return nil
 }
 
@@ -1016,14 +1022,16 @@ type listeners struct {
 	status map[int]func(Status)
 	queue  []func()
 	signal chan struct{}
+	// stopped is closed when the dispatcher goroutine has ended (it is busy while a callback runs).
+	stopped chan struct{}
 }
 
-func (l *listeners) init(ctx context.Context, wg *sync.WaitGroup) {
+func (l *listeners) init(ctx context.Context) {
 	l.change, l.errs, l.status = map[int]func(ChangeEvent){}, map[int]func(error){}, map[int]func(Status){}
 	l.signal = make(chan struct{}, 1)
-	wg.Add(1)
+	l.stopped = make(chan struct{})
 	go func() {
-		defer wg.Done()
+		defer close(l.stopped)
 		for {
 			select {
 			case <-ctx.Done():

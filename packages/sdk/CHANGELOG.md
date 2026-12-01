@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.1 (2026-12-02)
+
+- Node 20 or newer is required (`engines.node` is now `>=20`).
+- Requests are time-limited as a whole: the 10 second limit now also covers reading the response body, and does not depend on
+  a custom `fetch` honouring its abort signal. `ready()` no longer waits indefinitely when a response stalls, and later polls are not held up.
+- `ready()` no longer waits indefinitely for a `store` whose `get()` never settles (for example a blocked IndexedDB) when the
+  edge cannot be reached: it resolves after the request time limit, and a late answer from the store is still used.
+- Types of `@nanoflags/sdk/react` and `@nanoflags/sdk/node` resolve under `moduleResolution: "node"` (`typesVersions`).
+
 ## 0.9.0 (2026-11-29)
 
 - Key endorsement: this release embeds the NanoFlags root public keys, so signing keys fetched from `/v1/keys` are trusted only

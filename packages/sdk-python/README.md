@@ -113,8 +113,8 @@ status changes emit `PROVIDER_READY` / `PROVIDER_STALE`.
   (`OFFICIAL_SIGNING_KEYS`) and unsigned bundles are refused; a bundle naming an unknown `kid` (key rotation) loads
   `GET /v1/keys` once (at most once a minute). For a self-hosted edge pass
   `verify=VerifyOptions(public_keys=[jwk], require=True)` (or `public_keys="fetch"`); `verify=False` turns it off.
-  `VerifyOptions(endorsement_roots=[{"id": "primary", "x": "<base64url>"}, ...])` makes keys learned from `GET /v1/keys` valid only
-  with a root-signed endorsement (a self-hosted edge with its own roots); the SDK embeds no roots yet, so by default nothing changes.
+  `VerifyOptions(endorsement_roots=[{"id": "primary", "x": "<base64url>"}, ...])` sets the roots for a self-hosted
+  edge with its own roots. The SDK embeds the NanoFlags root keys; for the official edge, keys learned from `/v1/keys` are valid only with a root-signed endorsement.
   The raw signed bytes are hashed exactly as served — never a re-serialisation.
 - **Persistence and bootstrap.** `cache_path="/var/cache/app/flags.json"` keeps the last good bundle (atomic
   write, mode 0600) and restores it on start as `stale` until the edge confirms it; a restored copy is verified

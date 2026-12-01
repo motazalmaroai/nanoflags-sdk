@@ -9,7 +9,7 @@ the loading, streaming and polling.
 npm install @nanoflags/openfeature-provider @nanoflags/sdk @openfeature/server-sdk   # or @openfeature/web-sdk
 ```
 
-ESM and CommonJS, types included, Node 18 or newer. `@nanoflags/sdk`, `@openfeature/core` and the
+ESM and CommonJS, types included, Node 20 or newer. `@nanoflags/sdk`, `@openfeature/core` and the
 OpenFeature SDK you use are peer dependencies.
 
 ## Compatibility

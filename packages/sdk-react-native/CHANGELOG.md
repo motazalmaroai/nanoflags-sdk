@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.1 (2026-12-02)
+
+Built on the `@nanoflags/sdk` 0.9.1 core.
+
+- `ready()` no longer waits indefinitely when a response stalls or when the `store` (for example AsyncStorage) never answers and the edge cannot be reached: the request time limit now covers reading the response body, and the first load finishes after that limit. A late answer from the store is still used.
+- Node 20 or newer is required for the build and test tooling (`engines.node` is now `>=20`), matching `@nanoflags/sdk`.
+
 ## 0.5.0 (2026-11-29)
 
 Built on the `@nanoflags/sdk` 0.9.0 core.

@@ -1,6 +1,6 @@
 {
   "name": "@nanoflags/react-native",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "NanoFlags React Native SDK: local, synchronous flag evaluation with signed, live-updated configuration, offline-first persistence, app-lifecycle awareness, React hooks and an OpenFeature provider.",
   "keywords": [
     "feature-flags",
@@ -68,7 +68,7 @@
     "NOTICE"
   ],
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "publishConfig": {
     "access": "public",

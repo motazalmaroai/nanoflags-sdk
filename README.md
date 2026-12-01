@@ -31,7 +31,7 @@ The SDK talks to the NanoFlags edge at `https://edge.nanoflags.io` by default.
 
 ## Develop
 
-Requirements: Node 22.18 or newer to build (the published packages run on Node 18+ / 20+), pnpm 10
+Requirements: Node 22.18 or newer to build (the published packages require Node 20 or newer), pnpm 10
 (`corepack enable` picks up the version pinned in `package.json`). CI type-checks and tests on Node 20 and 22.
 
 ```sh

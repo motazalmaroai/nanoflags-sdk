@@ -13,9 +13,11 @@ from __future__ import annotations
 import json
 import logging
 import math
+import os
 import random
 import threading
 import time
+import weakref
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Union
@@ -60,7 +62,7 @@ __all__ = [
     "VerifyOptions",
 ]
 
-SDK_VERSION = "0.4.0"
+SDK_VERSION = "0.4.1"
 SUPPORTED_ENGINE_VERSION = ENGINE_VERSION
 #: WebSocket close code of the edge for a deleted environment: the client stops reconnecting.
 CLOSE_ENVIRONMENT_DELETED = 4004
@@ -74,6 +76,30 @@ Transport = Literal["live", "stream", "poll"]
 ErrorCode = Literal["network", "unauthorized", "http", "invalid_bundle", "store", "config", "signature", "session", "engine", "environment_deleted", "shadow", "rollback"]
 
 log = logging.getLogger("nanoflags")
+
+#: Clients of this process, so that a ``fork()`` can give the child its own background work (see ``NanoFlags._after_fork``).
+_clients: "weakref.WeakSet[NanoFlags]" = weakref.WeakSet()
+
+
+def _after_fork_in_child() -> None:
+    for c in list(_clients):
+        try:
+            c._after_fork()
+        except Exception:  # noqa: BLE001 - never break the fork
+            log.exception("nanoflags: could not restart the background work after fork")
+
+
+def _preload_websockets() -> None:
+    """Import the WebSocket client on the caller's thread. Importing it lazily on the background thread would leave a window in
+    which a ``fork()`` (pre-fork servers) copies a half-finished import into the child, where importing the same module blocks."""
+    try:
+        import websockets.sync.client  # noqa: F401
+    except ImportError:  # pragma: no cover - the live socket is then simply unavailable
+        pass
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_after_fork_in_child)
 
 _MAX_QUEUE = 500
 _MAX_BATCH = 50
@@ -481,10 +507,42 @@ class NanoFlags:
                 self._pending_errors = [NanoFlagsError("The bootstrap bundle is invalid and was ignored.", "invalid_bundle")]
         if self._verify and isinstance(self._verify["keys"], list) and any(not is_public_ed25519_jwk(k) for k in self._verify["keys"]):
             self._pending_errors = getattr(self, "_pending_errors", []) + [NanoFlagsError("`verify.public_keys` must contain public Ed25519 JWKs only. Other entries (including private keys) were ignored.", "config")]
+        _clients.add(self)
+        if streaming and live:
+            _preload_websockets()
         if start:
             self.start()
 
     # ------------------------------------------------------------------ lifecycle
+
+    def _after_fork(self) -> None:
+        """Runs in a child created by ``os.fork()`` (pre-fork servers such as gunicorn ``--preload``, ``multiprocessing`` with the
+        fork start method). Only the forking thread exists in the child: the parent's background threads are gone, so without
+        this the child would keep serving the configuration of the moment of the fork and still report ``ready``. The child
+        gets fresh locks (a thread that held one does not exist here), drops the parent's connections without closing them
+        (closing would talk to the edge on the parent's behalf) and starts its own background work."""
+        self._lock = threading.RLock()
+        self._keys_lock = threading.Lock()
+        self._revocation_lock = threading.Lock()
+        self._sync_mutex = threading.Lock()
+        self._queue_lock = threading.Lock()
+        self._sessions_lock = threading.Lock()
+        ready, restored = self._ready.is_set(), self._restore_done.is_set()
+        self._ready, self._restore_done = threading.Event(), threading.Event()
+        if ready:
+            self._ready.set()
+        if restored:
+            self._restore_done.set()
+        self._wake, self._live_wake, self._events_wake = threading.Event(), threading.Event(), threading.Event()
+        self._sync_requested = False
+        self._threads = []
+        self._live_socket, self._live_open = None, False
+        self._stream_response, self._stream_active = None, False
+        self._stream_gen += 1
+        self._queue = []  # telemetry queued before the fork belongs to the parent, which sends it
+        self._shadow, self._shadow_fetch, self._shadow_announced, self._shadow_announce = None, None, False, None
+        if self._started and not self._closed:
+            self._spawn(lambda: self._main_loop(resumed=True), "nanoflags-sync")
 
     def start(self) -> None:
         """Start the background threads (done by the constructor unless ``start=False``)."""
@@ -687,12 +745,15 @@ class NanoFlags:
     def all_flags(self, context: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
         """Every flag of the loaded configuration evaluated for ``context`` (``{}`` when nothing is loaded).
         Not sampled into telemetry."""
-        b = self._bundle
-        if b is None:
+        try:
+            b = self._bundle
+            if b is None:
+                return {}
+            ctx = _to_json_context(context)
+            flags = b.get("flags") or {}
+            return {k: engine_evaluate(b, k, ctx, None).value for k in flags}
+        except Exception:  # noqa: BLE001 - accessors never raise
             return {}
-        ctx = _to_json_context(context)
-        flags = b.get("flags") or {}
-        return {k: engine_evaluate(b, k, ctx, None).value for k in flags}
 
     def _run(self, key: str, default: Any, context: Optional[Mapping[str, Any]], accepts: Optional[Callable[[Any], bool]], scope: Optional[_SessionState] = None) -> Evaluation:
         try:
@@ -1096,8 +1157,9 @@ class NanoFlags:
         base = min(self._poll_interval, 2.0 ** min(self._failures - 1, 10)) if self._failures > 0 else interval
         return max(0.25, base * jitter)
 
-    def _main_loop(self) -> None:
-        self._restore()
+    def _main_loop(self, resumed: bool = False) -> None:
+        if not resumed:
+            self._restore()
         self._sync()
         self._ready.set()  # even without a bundle: callers must not hang; they check `status`
         if self._closed:

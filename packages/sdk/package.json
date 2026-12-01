@@ -1,6 +1,6 @@
 {
   "name": "@nanoflags/sdk",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "NanoFlags JavaScript/TypeScript SDK: local, synchronous flag evaluation with background updates (Node, browsers, edge runtimes, React).",
   "keywords": [
     "feature-flags",
@@ -27,6 +27,16 @@
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
   "types": "./dist/index.d.cts",
+  "typesVersions": {
+    "*": {
+      "react": [
+        "./dist/react.d.cts"
+      ],
+      "node": [
+        "./dist/node.d.cts"
+      ]
+    }
+  },
   "exports": {
     ".": {
       "import": {
@@ -68,7 +78,7 @@
     "NOTICE"
   ],
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "publishConfig": {
     "access": "public"

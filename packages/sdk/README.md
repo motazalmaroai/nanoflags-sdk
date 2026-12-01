@@ -5,7 +5,7 @@ in-memory configuration bundle. The network is used only in the background — t
 learn about new revisions, and to send sampled telemetry. An accessor never performs I/O and never throws.
 
 - ESM and CommonJS builds, TypeScript types included, no runtime dependencies (the evaluation engine is
-  bundled). Node 18 or newer; `react` (18 or newer) is an optional peer dependency, needed only for
+  bundled). Node 20 or newer; `react` (18 or newer) is an optional peer dependency, needed only for
   `@nanoflags/sdk/react`.
 - Entry points: `@nanoflags/sdk` (Node, browsers, edge runtimes), `@nanoflags/sdk/react`, and
   `@nanoflags/sdk/node` (test-session propagation with `AsyncLocalStorage`).
@@ -292,10 +292,11 @@ const flags = createClient({
   other edges) they are accepted; then someone who can alter responses can also strip the signature.
 - **Keys and rotation.** Keys are selected by `kid` and cached. With the embedded keys, a bundle signed with a key id
   the SDK does not know (the hosted edge rotated its key after this SDK version was built) makes the SDK load
-  `GET /v1/keys` once and verify against those keys as well; an id that is still unknown is rejected, and the reload
+  `GET /v1/keys` once and verify against those keys as well, accepting a new key only when an offline root key has
+  endorsed it; an id that is still unknown is rejected, and the reload
   is not repeated within a minute. `publicKeys: "fetch"` loads all keys from `GET /v1/keys` (again when an unknown
   key id appears, at most once a minute) — this detects corruption and tampering in storage and caches, but fetched
-  keys are only as trustworthy as the edge that served them. Explicitly pinned `publicKeys` are never extended from
+  keys are not checked against the root keys, so they are only as trustworthy as the edge that served them. Explicitly pinned `publicKeys` are never extended from
   the network: **pin the keys in your build** if the edge itself is in your threat model, and add the new key before
   a rotation (the edge lists the old key as `status: "retiring"` during the overlap).
 - After the first verified bundle the client remembers the environment id and rejects bundles signed
@@ -308,7 +309,7 @@ const flags = createClient({
   error. Private signing keys and admin keys never belong in an application.
 - Requires Ed25519 in WebCrypto: Node 20+, current Chrome, Firefox and Safari, Cloudflare Workers,
   Deno, Bun. Where it is missing, signed bundles are rejected (they cannot be checked) — on the hosted edge pass
-  `verify: false` for such runtimes (Node 18) if you accept that.
+  `verify: false` for such runtimes if you accept that.
 
 Not covered: test-session bundles (`GET /v1/session`) are not signed, and verification says nothing
 about *freshness* — it does not stop an attacker from withholding updates.

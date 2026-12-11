@@ -97,7 +97,7 @@
     "@openfeature/web-sdk": "^1.10.0",
     "sdk-0.8.0": "npm:@nanoflags/sdk@0.8.0",
     "sdk-0.8.1": "npm:@nanoflags/sdk@0.8.1",
-    "tsdown": "^0.23.7",
+    "tsdown": "^0.23.8",
     "typescript": "^7.0.2",
     "vitest": "^4.1.12"
   },

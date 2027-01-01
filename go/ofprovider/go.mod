@@ -1,6 +1,6 @@
 module github.com/motazalmaroai/nanoflags-sdk/go/ofprovider
 
-go 1.24.0
+go 1.25.0
 
 require (
 	github.com/motazalmaroai/nanoflags-sdk/go v0.1.0
@@ -11,7 +11,7 @@ require (
 	github.com/coder/websocket v1.8.13 // indirect
 	github.com/go-logr/logr v1.4.3 // indirect
 	go.uber.org/mock v0.6.0 // indirect
-	golang.org/x/text v0.31.0 // indirect
+	golang.org/x/text v0.39.0 // indirect
 )
 
 // Builds against the SDK next to it in this repository. Replace directives only apply to the main
